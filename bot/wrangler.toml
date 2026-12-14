@@ -1,7 +1,0 @@
-name = "luma-bot"
-main = "worker.js"
-compatibility_date = "2026-12-01"
-
-[vars]
-GAME_URL = "https://erteminc-corp.github.io/Telegram-Apps/games/luma/"
-COVER_URL = "https://erteminc-corp.github.io/Telegram-Apps/media/luma-cover.png"
