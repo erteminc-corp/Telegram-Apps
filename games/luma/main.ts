@@ -13,6 +13,7 @@ interface Extras {
   viewportStableHeight: number;
   setHeaderColor(c: string): void;
   setBackgroundColor(c: string): void;
+  setBottomBarColor(c: string): void;
   disableVerticalSwipes(): void;
   isVersionAtLeast(v: string): boolean;
 }
@@ -114,39 +115,60 @@ function setBack(fn: (() => void) | null) {
 }
 
 // ---------- home ----------
+const BATCH = 40;
+let homeObserver: IntersectionObserver | null = null;
+
+function levelTile(n: number) {
+  const th = THEMES[generateLevel(n).theme];
+  const locked = n > progress.unlocked;
+  const st = progress.stars[n] || 0;
+  const stars = locked ? '' : '★'.repeat(st) + `<span class="off">${'★'.repeat(3 - st)}</span>`;
+  const b = h(`<button class="lvl ${locked ? 'locked' : ''} ${n === progress.unlocked ? 'next' : ''}">
+    <span class="num">${locked ? '🔒' : n}</span><span class="st">${stars}</span></button>`);
+  b.style.setProperty('--a', th.a);
+  b.style.setProperty('--b', th.b);
+  if (!locked) b.addEventListener('click', () => { unlock(); sfx.tap(); haptic.select(); startLevel(n); });
+  return b;
+}
+
 function showHome() {
   stopGame();
   setBack(null);
   setTheme(0);
   const total = Object.values(progress.stars).reduce((a, b) => a + b, 0);
-  const shown = Math.max(12, Math.ceil((progress.unlocked + 4) / 4) * 4);
 
   app.innerHTML = '';
   const view = h(`
     <div>
       <div class="home-head">
-        <div class="logo">Luma</div>
+        <div class="logo grad-text">Luma</div>
         <button class="icon-btn" id="snd" aria-label="Звук">${progress.sound ? '🔊' : '🔈'}</button>
       </div>
-      <p class="sub">Відкривай картки та знаходь пари. Кожен рівень створюється заново.</p>
+      <p class="sub">Відкривай картки та знаходь пари. Рівні нескінченні: кожен генерується заново.</p>
       <div class="summary">
         <div class="pill"><b>${progress.unlocked}</b><span>рівень</span></div>
         <div class="pill"><b>${total}</b><span>зірок ★</span></div>
+        <div class="pill"><b>∞</b><span>рівнів</span></div>
       </div>
+      <button class="btn continue" id="go">Грати<small>Рівень ${progress.unlocked}</small></button>
+      <div class="section">Усі рівні</div>
       <div class="levels"></div>
+      <div class="more"></div>
     </div>`);
   const grid = view.querySelector('.levels')!;
-  for (let n = 1; n <= shown; n++) {
-    const th = THEMES[generateLevel(n).theme];
-    const locked = n > progress.unlocked;
-    const st = progress.stars[n] || 0;
-    const b = h(`<button class="lvl ${locked ? 'locked' : ''} ${n === progress.unlocked ? 'next' : ''}">
-      ${locked ? '🔒' : n}<span class="st">${locked ? '' : '★'.repeat(st) + '☆'.repeat(3 - st)}</span></button>`);
-    b.style.setProperty('--a', th.a);
-    b.style.setProperty('--b', th.b);
-    if (!locked) b.addEventListener('click', () => { unlock(); sfx.tap(); haptic.select(); startLevel(n); });
-    grid.appendChild(b);
-  }
+  let shown = 0;
+  const addBatch = () => {
+    const upto = Math.max(shown + BATCH, Math.ceil((progress.unlocked + 8) / 4) * 4);
+    for (let n = shown + 1; n <= upto; n++) grid.appendChild(levelTile(n));
+    shown = upto;
+  };
+  addBatch();
+  // Endless list: more levels are generated whenever you scroll near the end.
+  homeObserver?.disconnect();
+  homeObserver = new IntersectionObserver((e) => { if (e[0].isIntersecting) addBatch(); }, { rootMargin: '600px' });
+  homeObserver.observe(view.querySelector('.more')!);
+
+  view.querySelector('#go')!.addEventListener('click', () => { unlock(); sfx.tap(); haptic.impact('light'); startLevel(progress.unlocked); });
   view.querySelector('#snd')!.addEventListener('click', (e) => {
     unlock();
     progress.sound = !progress.sound;
@@ -156,8 +178,7 @@ function showHome() {
     save();
   });
   app.appendChild(view);
-  // Keep the next level in view on long lists.
-  grid.querySelector('.next')?.scrollIntoView({ block: 'center' });
+  window.scrollTo(0, 0);
 }
 
 // ---------- game ----------
@@ -168,6 +189,8 @@ let active = false;
 
 function stopGame() {
   active = false;
+  homeObserver?.disconnect();
+  homeObserver = null;
   timers.forEach((t) => clearInterval(t));
   timers = [];
   document.querySelector('.modal')?.remove();
@@ -213,6 +236,7 @@ function startLevel(n: number) {
         <div class="stat"><small>ходи</small><span id="moves">0</span></div>
       </div>
       ${has('timer') ? '<div class="timebar"><i></i></div>' : ''}
+      <div class="progress">${'<i></i>'.repeat(lvl.pairs)}</div>
       <div class="chips">${lvl.modifiers.map((m) => `<span class="chip" title="${MOD_HINT[m]}">${MOD_LABEL[m]}</span>`).join('')}</div>
       <div class="board"></div>
     </div>`);
@@ -235,9 +259,9 @@ function startLevel(n: number) {
     const key = deck[k++];
     const c = lvl.cards[key];
     const rot = has('spin') ? ` class="r${Math.floor(r() * 4)}"` : '';
-    const el = h(`<button class="card" aria-label="Картка"><div class="side back"></div><div class="side front">${shapeSvg(c.shape, COLORS[c.color]).replace('<svg', `<svg${rot}`)}</div></button>`);
+    const el = h(`<button class="card" aria-label="Картка"><div class="side back"><span class="gem"></span></div><div class="side front">${shapeSvg(c.shape, COLORS[c.color]).replace('<svg', `<svg${rot}`)}</div></button>`);
     el.style.setProperty('--c', COLORS[c.color]);
-    (el.querySelector('.back') as HTMLElement).style.setProperty('--d', `${(i % 7) * 0.4}s`);
+    (el.querySelector('.gem') as HTMLElement).style.setProperty('--d', `${(i % 7) * 0.4}s`);
     cell.classList.add('in');
     cell.style.setProperty('--d', `${i * 0.03}s`);
     cell.appendChild(el);
@@ -306,6 +330,7 @@ function startLevel(n: number) {
       b.el.classList.add('done');
       combo++;
       found++;
+      view.querySelectorAll('.progress i')[found - 1]?.classList.add('on');
       sfx.match(combo - 1);
       haptic.impact(combo > 1 ? 'medium' : 'light');
       const color = COLORS[lvl.cards[a.key].color];
@@ -314,7 +339,7 @@ function startLevel(n: number) {
         burst(rc.left + rc.width / 2, rc.top + rc.height / 2, [color, '#ffffff', THEMES[lvl.theme].b], 12, 50 + combo * 8);
       }
       if (combo >= 2) {
-        const tag = h(`<div class="combo">Комбо ×${combo}</div>`);
+        const tag = h(`<div class="combo grad-text">Комбо ×${combo}</div>`);
         document.body.appendChild(tag);
         setTimeout(() => tag.remove(), 900);
       }
@@ -398,10 +423,13 @@ function startLevel(n: number) {
 
 // ---------- boot ----------
 async function boot() {
+  history.scrollRestoration = 'manual';
   initApp();
   const t = tg();
   try {
-    if (t?.isVersionAtLeast('6.1')) { t.setHeaderColor('bg_color'); t.setBackgroundColor('bg_color'); }
+    // Pure black everywhere, including Telegram's header and bottom bar (OLED).
+    if (t?.isVersionAtLeast('6.9')) { t.setHeaderColor('#000000'); t.setBackgroundColor('#000000'); }
+    if (t?.isVersionAtLeast('7.10')) t.setBottomBarColor('#000000');
     // Stops the iOS swipe-down gesture from closing the game mid-level.
     if (t?.isVersionAtLeast('7.7')) t.disableVerticalSwipes();
   } catch { /* older clients */ }

@@ -104,14 +104,15 @@ function layout(r: Rng, pairs: number) {
 
 export function generateLevel(n: number): Level {
   const r = mulberry32(n * 7919 + 1013);
-  const pairs = Math.min(15, 3 + Math.ceil(n * 0.75));
+  // Levels never run out: after the ramp-up, size varies so each level feels different.
+  const pairs = n <= 16 ? 3 + Math.ceil(n * 0.75) : 9 + Math.floor(r() * 7);
   const { cols, rows, holes } = layout(r, pairs);
 
   const modifiers: Modifier[] = [];
   if (n <= 2) modifiers.push('peek');
   else {
     const pool: Modifier[] = ['peek', 'timer', 'shuffle', 'twins', 'spin'];
-    const count = n < 5 ? 1 : n < 12 ? pick(r, [1, 1, 2]) : pick(r, [1, 2, 2]);
+    const count = n < 5 ? 1 : n < 12 ? pick(r, [1, 1, 2]) : n < 25 ? pick(r, [1, 2, 2]) : pick(r, [2, 2, 3]);
     shuffle(r, pool);
     // Peek makes a level easier, so pair it only with harder rules.
     for (const m of pool) {
@@ -148,7 +149,7 @@ export function generateLevel(n: number): Level {
     modifiers,
     theme: Math.floor(r() * THEMES.length),
     cards,
-    seconds: pairs * 5 + 15,
+    seconds: pairs * Math.max(3, 5 - Math.floor(n / 20)) + 15,
   };
 }
 
