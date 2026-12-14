@@ -1,0 +1,13 @@
+#app {
+  padding: 16px 16px 80px;
+  text-align: center;
+}
+.tap {
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  font-size: 1.3rem;
+  margin: 24px auto;
+  display: block;
+}
+.tap:active { transform: scale(0.96); }
