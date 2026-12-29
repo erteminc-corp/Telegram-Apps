@@ -9,13 +9,16 @@ import { angDiff, clamp, damp, hash, lerp, pick, rng, smooth } from "./util";
 const NB = 17, TEX = NB * 3 + 5, MAX = 64;
 const [PEL, SPI, CHE, NEC, HEA, UAL, LAL, HAL, UAR, LAR, HAR, THL, CAL, FOL, THR, CAR_, FOR] = Array.from({ length: NB }, (_, i) => i) as number[] as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
 const PARENT = [-1, PEL, SPI, CHE, NEC, CHE, UAL, LAL, CHE, UAR, LAR, PEL, THL, CAL, PEL, THR, CAR_];
-type State = "walk" | "flee" | "wander" | "chase" | "attack" | "caught" | "turn" | "fly" | "down";
+type State = "wait" | "walk" | "flee" | "wander" | "chase" | "attack" | "caught" | "turn" | "fly" | "down";
 export interface Agent {
   body: number; zombie: boolean; state: State; x: number; y: number; z: number; yaw: number; spd: number; want: number; phase: number; t: number; seed: number; runner: boolean; cw: number;
   vx: number; vy: number; vz: number; rx: number; ry: number; rz: number; wx: number; wy: number; wz: number; blood: number; scale: number; foe: Agent | null; voice: number; dead: boolean; crawl: boolean; pal: Float32Array; tx: number; tz: number; turn: number; hitCd: number; nav: number; px: number; pz: number; free: boolean; stuck: number; hold: number;
+  /** Life; giants have a lot of it. lure: belongs to a random event and always comes for the car. */
+  hp: number; brute: boolean; lure: boolean; arms: boolean; aim: number; kick: number; stalk: boolean; falls: boolean; rises: boolean; shown: boolean;
 }
-export interface CrowdEvents { hit(a: Agent, speed: number): void; scream(a: Agent, kind: "panic" | "caught"): void; groan(a: Agent, attack: boolean): void; claw(a: Agent): void; step(a: Agent): void; turned(a: Agent): void }
-export interface CarBody { x: number; z: number; yaw: number; vx: number; vz: number; speed: number; hl: number; hw: number }
+export type How = "shot" | "blast" | "cut" | "ram";
+export interface CrowdEvents { hit(a: Agent, speed: number): void; scream(a: Agent, kind: "panic" | "caught"): void; groan(a: Agent, attack: boolean): void; claw(a: Agent): void; step(a: Agent): void; turned(a: Agent): void; killed(a: Agent, how: How): void; fell(a: Agent, speed: number): void; rammed(a: Agent, speed: number): void }
+export interface CarBody { x: number; z: number; yaw: number; vx: number; vz: number; speed: number; hl: number; hw: number; push: number; shove(k: number): void }
 
 type M = Float32Array; // 3x4 row-major
 const mat = (): M => new Float32Array(12);
@@ -69,17 +72,32 @@ export class Crowd {
     chars.forEach(([name], b) => { const n = make(b); this.near.push(put(geo(name), n, false)); const c = put(geo(`${name}:far`), n, true); shadowOnly(c, true); this.cast.push(c); const f = put(geo(`${name}:far`), make(b), true); mover(f); this.far.push(f); });
   }
   sex(a: Agent) { return this.sexes[a.body]!; }
-  private palette(a: Agent) {
+  palette(a: Agent) {
+    if (a.arms) { a.pal.set([0.5, 0.36, 0.28, a.blood * 0.4, 0.085, 0.1, 0.05, 0.3, 0.07, 0.085, 0.045, 0, 0.05, 0.05, 0.04, 0.3]); return; } if (a.stalk) { a.pal.set([0.42, 0.42, 0.4, 0.2, 0.02, 0.02, 0.022, 0.3, 0.015, 0.015, 0.018, 1, 0.05, 0.05, 0.04, 0.3]); return; }
     const r = rng((a.seed * 1e9) | 0), p = a.pal, s = pick(r, a.zombie ? ZSKIN : SKIN), t = pick(r, TOPS), q = pick(r, PANTS), h = pick(r, HAIR), k = a.zombie ? 0.7 : 1; r();
     p.set([s[0]!, s[1]!, s[2]!, a.blood, t[0]! * k, t[1]! * k, t[2]! * k, a.seed * 7.3 % 1, q[0]! * k, q[1]! * k, q[2]! * k, a.zombie ? 1 : 0, h[0]!, h[1]!, h[2]!, r()]);
   }
-  private make(x: number, z: number, zombie: boolean): Agent {
-    const r = this.r, a: Agent = { body: Math.floor(r() * this.near.length), zombie, state: zombie ? "wander" : "walk", x, y: groundY(x, z), z, yaw: r() * 6.28, spd: 0, want: 0, phase: r() * 6.28, t: r() * 4, seed: r(), runner: zombie && r() < 0.16 + this.heat * 0.25, cw: r() < 0.5 ? 1 : -1, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, blood: zombie ? 0.25 + r() * 0.75 : 0, scale: 0.95 + r() * 0.1, foe: null, voice: 1 + r() * 6, dead: false, crawl: zombie && r() < 0.07, pal: new Float32Array(16), tx: x, tz: z, turn: 0, hitCd: 0, nav: 0, px: x, pz: z, free: true, stuck: 0, hold: 0 };
+  make(x: number, z: number, zombie: boolean, body = -1): Agent {
+    const r = this.r, a: Agent = { body: body >= 0 ? body : Math.floor(r() * this.near.length), zombie, state: zombie ? "wander" : "walk", x, y: groundY(x, z), z, yaw: r() * 6.28, spd: 0, want: 0, phase: r() * 6.28, t: r() * 4, seed: r(), runner: zombie && r() < 0.16 + this.heat * 0.25, cw: r() < 0.5 ? 1 : -1, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, blood: zombie ? 0.25 + r() * 0.75 : 0, scale: 0.95 + r() * 0.1, foe: null, voice: 1 + r() * 6, dead: false, crawl: zombie && r() < 0.07, pal: new Float32Array(16), tx: x, tz: z, turn: 0, hitCd: 0, nav: 0, px: x, pz: z, free: true, stuck: 0, hold: 0, hp: 100, brute: false, lure: false, arms: false, aim: 0, kick: 0, stalk: false, falls: false, rises: false, shown: false };
     this.palette(a); this.agents.push(a); return a;
   }
   clear() { this.agents.length = 0; }
+  /** A big one that bullets wear down slowly. */
+  giant(x: number, z: number, body = -1): Agent { const a = this.make(x, z, true, body); a.brute = a.lure = true; a.hp = 1500; a.scale = 1.55; a.runner = a.crawl = false; a.state = "chase"; a.blood = 0.9; this.palette(a); return a; }
+  /** Someone who stands and waits by the road. */
+  waiting(x: number, z: number, body = -1): Agent { const a = this.make(x, z, false, body); a.state = "wait"; a.lure = true; return a; }
+  remove(a: Agent) { const i = this.agents.indexOf(a); if (i >= 0) this.agents.splice(i, 1); }
+  alive(a: Agent | null): a is Agent { return !!a && !a.dead && a.state !== "fly" && a.state !== "down" && a.state !== "turn" && this.agents.includes(a); }
+  /** Damage from a gun. The dead fall the way the bullet flew. */
+  shoot(a: Agent, dmg: number, dx: number, dz: number) { if (!standing(a)) return; a.hp -= dmg; a.blood = Math.min(1, a.blood + 0.12); a.pal[3] = a.stalk ? 0.2 : a.blood; a.spd *= a.brute ? 0.94 : 0.5; if (a.hp <= 0) { this.throw(a, dx * 3, 1.2, dz * 3, 3); this.ev.killed(a, "shot"); } }
+  blast(x: number, z: number, r: number): number { let n = 0; for (const a of [...this.agents]) { if (!a.zombie || !standing(a)) continue; const dx = a.x - x, dz = a.z - z, l = Math.hypot(dx, dz); if (l > r) continue; a.hp -= 700 * (1 - (0.6 * l) / r); a.blood = 1; if (!a.stalk) a.pal[3] = 1; if (a.hp > 0) continue; const f = (1.3 - l / r) * 9, q = Math.max(l, 0.2); n++; this.throw(a, (dx / q) * f, f * 0.7, (dz / q) * f, f); this.ev.killed(a, "blast"); } return n; }
+  throw(a: Agent, vx: number, vy: number, vz: number, spin: number) { const r = this.r; a.state = "fly"; a.t = 0; a.foe = null; a.vx = vx; a.vy = vy; a.vz = vz; a.wx = (r() - 0.3) * spin; a.wy = (r() - 0.5) * spin; a.wz = (r() - 0.5) * spin * 0.7; }
+  /** Saws on the bumper: how sharp and how much wider than the car. Zero means none. */
+  blades = 0; bladeW = 0;
+  /** Matrices of the bones of the one who follows, for the things hung on them. */
+  hang = { head: new THREE.Matrix4(), spine: new THREE.Matrix4(), on: false };
   /** Random spot on a street or pavement at a distance the fog can hide. */
-  private spot(cx: number, cz: number, dx: number, dz: number, near: number, far: number): [number, number] | null {
+  spot(cx: number, cz: number, dx: number, dz: number, near: number, far: number): [number, number] | null {
     const r = this.r;
     for (let k = 0; k < 14; k++) {
       const d = lerp(near, far, r()), a = Math.atan2(dx, dz) + (r() - 0.5) * (r() < 0.75 ? 1.5 : 6.28), px = cx + Math.sin(a) * d, pz = cz + Math.cos(a) * d; let x: number, z: number;
@@ -90,7 +108,7 @@ export class Crowd {
   }
   populate(car: CarBody, near: number, budget: number) {
     const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), r = this.r;
-    this.agents = this.agents.filter((a) => { const dx = a.x - car.x, dz = a.z - car.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / (d || 1); return d < VIEW.far + 14 && !(d > 34 && f < -0.2) && !(a.dead && a.t > 14 && f < 0.2); });
+    this.agents = this.agents.filter((a) => { const dx = a.x - car.x, dz = a.z - car.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / (d || 1); return a.lure ? d < 150 : d < VIEW.far + 14 && !(d > 34 && f < -0.2) && !(a.dead && a.t > 14 && f < 0.2); });
     while (budget-- > 0 && this.agents.length < this.max) {
       const s = this.spot(car.x, car.z, fx, fz, near, VIEW.far + 4); if (!s) break;
       if (budget < 1) { const dx = s[0] - car.x, dz = s[1] - car.z, d = Math.hypot(dx, dz); if (d < VIEW.far * 0.9 && (dx * fx + dz * fz) / d > 0.6 && rayWall(car.x, car.z, dx / d, dz / d, d) >= d - 0.5) continue; } // never pop up in plain sight
@@ -114,38 +132,46 @@ export class Crowd {
     for (let k = 0; k < 12; k++) { const q = base + (k / 12) * Math.PI * 2, x = Math.sin(q), z = Math.cos(q), w = rayWall(a.x, a.z, x, z, 9), s = x * dx + z * dz + Math.min(1, (w - 0.6) / 7) * 1.5 + (x * hx + z * hz) * 0.35; if (s > best) { best = s; bx = x * Math.max(1, w - 0.7); bz = z * Math.max(1, w - 0.7); } }
     return [a.x + bx, a.z + bz];
   }
+  /** Seconds the horn still echoes: the infected come from farther away. */
+  horn = 0;
   /** Parked cars people walk around. */
   cars: { x: number; z: number; yaw: number }[] = [];
   update(dt: number, car: CarBody, active: boolean) {
-    const n = this.agents.length, fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), r = this.r;
+    this.horn -= dt; const n = this.agents.length, fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), r = this.r;
     for (let i = 0; i < n; i++) {
       const a = this.agents[i]!; a.t += dt; a.hitCd -= dt; const cdx = car.x - a.x, cdz = car.z - a.z, cd = Math.hypot(cdx, cdz);
       if (a.state === "fly") {
         a.vy -= 13 * dt; a.x += a.vx * dt; a.y += a.vy * dt; a.z += a.vz * dt; a.rx += a.wx * dt; a.ry += a.wy * dt; a.rz += a.wz * dt; const wn = { x: 0, z: 0 }, q = { x: a.x, z: a.z };
         if (collide(q, 0.35, wn)) { a.x = q.x; a.z = q.z; const d = a.vx * wn.x + a.vz * wn.z; if (d < 0) { a.vx -= 1.4 * d * wn.x; a.vz -= 1.4 * d * wn.z; } }
-        const g = groundY(a.x, a.z); if (a.y < g) { a.y = g; if (a.vy < -3) { a.vy *= -0.28; a.vx *= 0.6; a.vz *= 0.6; a.wx *= 0.4; a.wy *= 0.4; a.wz *= 0.4; } else { a.state = "down"; a.t = 0; a.dead = true; a.vy = 0; a.rx = angDiff(a.rx, 0); a.rz = angDiff(a.rz, 0); a.wx = a.rx > 0 ? 1.52 : -1.52; } }
+        const g = groundY(a.x, a.z); if (a.y < g) { a.y = g; if (a.falls && a.vy < -7) { a.falls = false; this.ev.fell(a, -a.vy); a.vy *= 0.3; } if (a.vy < -3) { a.vy *= -0.28; a.vx *= 0.6; a.vz *= 0.6; a.wx *= 0.4; a.wy *= 0.4; a.wz *= 0.4; } else { a.state = "down"; a.t = 0; a.dead = true; a.vy = 0; a.rx = angDiff(a.rx, 0); a.rz = angDiff(a.rz, 0); a.wx = a.rx > 0 ? 1.52 : -1.52; } }
         continue;
       }
-      if (a.state === "down") { a.rx = damp(a.rx, a.wx, 9, dt); a.rz = damp(a.rz, 0, 9, dt); const k = Math.exp(-4 * dt); a.x += a.vx * dt; a.z += a.vz * dt; a.vx *= k; a.vz *= k; continue; }
+      if (a.state === "down") { if (a.rises && a.t > 0.8) { a.rises = false; a.dead = false; a.state = "turn"; a.t = 1.8; a.ry = 0; a.rz = 0; a.rx = 1.5; a.vx = a.vz = 0; continue; } a.rx = damp(a.rx, a.wx, 9, dt); a.rz = damp(a.rz, 0, 9, dt); const k = Math.exp(-4 * dt); a.x += a.vx * dt; a.z += a.vz * dt; a.vx *= k; a.vz *= k; continue; }
       if (a.state === "turn") { // bitten: lies still, then gets up as one of them
         if (a.t > 3.4) { a.turn = 1; if (!a.zombie) { a.zombie = true; a.blood = 0.8; a.runner = r() < 0.6; this.palette(a); this.ev.turned(a); } }
         a.rx = a.t < 0.7 ? smooth(0, 0.7, a.t) * 1.5 : a.t > 4 ? 1.5 * (1 - smooth(4, 5.4, a.t)) : 1.5; if (a.t > 5.5) { a.state = "wander"; a.rx = 0; a.turn = 0; } continue;
       }
+      if (a.state === "wait") { const w = a.arms ? 6 : 3; a.yaw += clamp(angDiff(a.arms ? a.aim : Math.atan2(cdx, cdz), a.yaw), -w * dt, w * dt); a.spd = 0; a.phase += dt * 5; a.kick = Math.max(0, a.kick - dt * 12); }
       // --- being hit by the car
       const lx = -cdx * fz + cdz * fx, lz = -cdx * fx - cdz * fz, rel = car.speed; // car space: x right, z forward
-      if (active && Math.abs(lx) < car.hw + 0.24 && Math.abs(lz) < car.hl + 0.24) {
-        if (Math.abs(rel) > 3.2) {
+      const saw = this.blades > 0 && a.zombie && lz > car.hl - 0.5 && lz < car.hl + 0.75 && Math.abs(lx) < car.hw + 0.1 + this.bladeW;
+      if (active && (saw || (Math.abs(lx) < car.hw + 0.24 && Math.abs(lz) < car.hl + 0.24))) {
+        if (saw && a.brute) { a.hp -= this.blades * 420 * dt; if (a.hp <= 0) { this.throw(a, car.vx, 3, car.vz, 6); this.ev.killed(a, "cut"); continue; } }
+        else if (saw && rel > -1) { const o = (r() - 0.5) * 3; a.blood = 1; a.pal[3] = 1; this.throw(a, car.vx * 0.8 + fz * o, 3, car.vz * 0.8 - fx * o, 8); this.ev.killed(a, "cut"); continue; }
+        if (a.brute) { if (a.hitCd < 0 && Math.abs(rel) > 4) { a.hitCd = 0.6; a.hp -= Math.abs(rel) * 26 * Math.sqrt(car.push); car.shove(0.35); this.ev.rammed(a, Math.abs(rel)); if (a.hp <= 0) { this.throw(a, car.vx * 2, 4, car.vz * 2, 5); this.ev.killed(a, "ram"); continue; } } }
+        else if (Math.abs(rel) > 3.2) {
           const s = Math.hypot(car.vx, car.vz), up = 1.6 + s * 0.2 * (0.7 + r() * 0.6), side = Math.sign(lx || 1) * (Math.abs(lx) / car.hw) * s * 0.32; a.state = "fly"; a.t = 0; a.foe = null; a.vx = car.vx * (0.75 + r() * 0.4) + fz * side; a.vz = car.vz * (0.75 + r() * 0.4) - fx * side; a.vy = up; a.wx = (r() - 0.3) * s * 0.9; a.wy = (r() - 0.5) * s * 0.8; a.wz = (r() - 0.5) * s * 0.7; a.blood = Math.min(1, a.blood + 0.45); a.pal[3] = a.blood; this.ev.hit(a, s); continue;
         }
         const px = Math.abs(lx) / car.hw > Math.abs(lz) / car.hl ? Math.sign(lx || 1) : 0, pz = px ? 0 : Math.sign(lz || 1), ex = px ? (car.hw + 0.25 - Math.abs(lx)) * px : 0, ez = pz ? (car.hl + 0.25 - Math.abs(lz)) * pz : 0; a.x += fz * ex + fx * ez; a.z += -fx * ex + fz * ez;
       }
+      if (a.state === "wait") { a.y = damp(a.y, groundY(a.x, a.z), 14, dt); continue; }
       let tx = a.tx, tz = a.tz, turnRate = 3;
       if (a.zombie) {
         // --- infected
         if (a.foe && (a.foe.zombie || a.foe.dead || a.foe.state === "turn")) a.foe = null;
         if (!a.foe && (i + Math.floor(a.t * 4)) % 9 === 0) { let best = 15; for (const p of this.agents) if (!p.zombie && !p.dead && p.state !== "turn" && p.state !== "fly") { const d = Math.hypot(p.x - a.x, p.z - a.z); if (d < best) { best = d; a.foe = p; } } }
-        const fd = a.foe ? Math.hypot(a.foe.x - a.x, a.foe.z - a.z) : 1e9, sees = cd < 26 && active; const reach = Math.max(Math.abs(lx) - car.hw, Math.abs(lz) - car.hl);
-        if (sees && cd < fd + 4) { a.state = "chase"; tx = car.x + fz * clamp(lx, -car.hw, car.hw) + fx * clamp(lz, -car.hl, car.hl); tz = car.z - fx * clamp(lx, -car.hw, car.hw) + fz * clamp(lz, -car.hl, car.hl); a.want = a.crawl ? 0.7 : a.runner ? 4.6 : 1.7 + a.seed * 0.9; if (reach < 0.75) { a.state = "attack"; a.want = 0.2; if (a.hitCd < 0) { a.hitCd = 0.7 + r() * 0.5; this.ev.claw(a); } } }
+        const fd = a.foe ? Math.hypot(a.foe.x - a.x, a.foe.z - a.z) : 1e9, sees = (cd < (this.horn > 0 ? 50 : 26) || a.brute || a.lure) && active; const reach = Math.max(Math.abs(lx) - car.hw, Math.abs(lz) - car.hl);
+        if (sees && (a.brute || (a.lure && !a.foe) || cd < fd + 4)) { a.state = "chase"; tx = car.x + fz * clamp(lx, -car.hw, car.hw) + fx * clamp(lz, -car.hl, car.hl); tz = car.z - fx * clamp(lx, -car.hw, car.hw) + fz * clamp(lz, -car.hl, car.hl); a.want = a.crawl ? 0.7 : a.runner ? 4.6 : 1.7 + a.seed * 0.9; if (a.brute) a.want = a.stalk ? 3.8 + Math.min(4.4, cd * 0.12) : 3.3 + Math.min(2.2, cd * 0.05); if (reach < (a.brute ? 1.1 : 0.75)) { a.state = "attack"; a.want = 0.2; if (a.hitCd < 0) { a.hitCd = 0.7 + r() * 0.5; this.ev.claw(a); } } }
         else if (a.foe) { a.state = "chase"; tx = a.foe.x; tz = a.foe.z; a.want = a.crawl ? 0.7 : a.runner ? 4.4 : 2; if (fd < 0.75) { const p = a.foe; if (p.state !== "caught") { p.state = "caught"; p.t = 0; this.ev.scream(p, "caught"); } a.want = 0; a.state = "attack"; p.blood = Math.min(1, p.blood + dt * 0.5); p.pal[3] = p.blood; if (p.t > 2.6) { p.state = "turn"; p.t = 0; a.foe = null; a.state = "wander"; } } }
         else { a.state = "wander"; a.want = a.crawl ? 0.35 : 0.55 + a.seed * 0.5; if (a.t > 5 + a.seed * 5 || Math.hypot(tx - a.x, tz - a.z) < 0.8) { a.t = 0; const s = this.spot(a.x, a.z, r() - 0.5, r() - 0.5, 4, 14); if (s) { a.tx = s[0]; a.tz = s[1]; } } }
         a.voice -= dt; if (a.voice < 0) { a.voice = 2.5 + r() * 7; if (cd < 34) this.ev.groan(a, a.state === "chase" || a.state === "attack"); }
@@ -168,13 +194,13 @@ export class Crowd {
       const q = { x: a.x, z: a.z }, wn = { x: 0, z: 0 }; if (collide(q, 0.38, wn)) { a.x = q.x; a.z = q.z; if (a.state === "wander") a.t += dt * 6; const side = Math.sin(a.yaw) * wn.z - Math.cos(a.yaw) * wn.x >= 0 ? 1 : -1; if (Math.sin(a.yaw) * wn.x + Math.cos(a.yaw) * wn.z < 0) a.yaw += clamp(angDiff(Math.atan2(wn.z * side, -wn.x * side), a.yaw), -9 * dt, 9 * dt); }
       // legs follow the distance really covered, and whoever makes no headway picks another way
       const gone = Math.min(mv, Math.hypot(a.x - ox, a.z - oz)); a.stuck = mv > 0.005 && gone < mv * 0.35 ? a.stuck + dt : Math.max(0, a.stuck - dt * 2); if (a.stuck > 0.4) { a.stuck = 0; a.nav = 0; if (a.state === "wander") a.t = 99; else if (a.state === "walk") { a.cw = -a.cw; this.corner(a); } }
-      const foot = Math.floor(a.phase / Math.PI); a.phase += Math.max(gone, mv * 0.25) * (a.crawl ? 5 : a.spd > 3 ? 2.35 : 3.9) / a.scale; a.y = damp(a.y, groundY(a.x, a.z), 14, dt); if (cd < 20 && a.spd > 2.4 && Math.floor(a.phase / Math.PI) !== foot) this.ev.step(a);
+      const foot = Math.floor(a.phase / Math.PI); a.phase += Math.max(gone, mv * 0.25) * (a.crawl ? 5 : a.spd > 3 ? 2.35 : 3.9) / a.scale; a.y = damp(a.y, groundY(a.x, a.z), 14, dt); if ((cd < 20 || (a.brute && cd < 45)) && a.spd > 2.4 && Math.floor(a.phase / Math.PI) !== foot) this.ev.step(a);
     }
   }
   /** Builds the bone rows for the people in view. */
   pose() {
     const time = U.uTime.value, lists: Agent[][] = Array.from({ length: this.near.length * 2 }, () => []); let total = 0;
-    for (const a of this.agents) if (total < MAX && seen(a.x, a.z, 4)) { total++; lists[a.body * 2 + (Math.hypot(a.x - VIEW.x, a.z - VIEW.z) < VIEW.lod ? 0 : 1)]!.push(a); }
+    this.hang.on = false; for (const a of this.agents) a.shown = false; for (const a of this.agents) if (total < MAX && seen(a.x, a.z, a.brute ? 6 : 4)) { total++; a.shown = true; lists[a.body * 2 + (Math.hypot(a.x - VIEW.x, a.z - VIEW.z) < VIEW.lod ? 0 : 1)]!.push(a); }
     const set = (m: THREE.Mesh, start: number, n: number) => { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = n; m.visible = n > 0; ((m.material as THREE.Material).userData.u as { uRow: { value: number } }).uRow.value = start; };
     let start = 0; this.near.forEach((m, b) => { const n = lists[b * 2]!.length, f = lists[b * 2 + 1]!.length; set(m, start, n); set(this.cast[b]!, start, n); set(this.far[b]!, start + n, f); start += n + f; });
     let row = 0; for (const a of lists.flat()) {
@@ -183,6 +209,8 @@ export class Crowd {
       const run = a.spd > 2.9;
       if (a.state === "fly") { const t = a.t * 9 + a.seed * 9; for (const [i, m] of [[UAL, 1.5], [UAR, 1.5], [LAL, 1], [LAR, 1], [THL, 0.9], [THR, 0.9], [CAL, 0.8], [CAR_, 0.8], [SPI, 0.35], [NEC, 0.4]] as const) S(i, Math.sin(t + i * 2.3) * m * 0.8 + (i === CAL || i === CAR_ ? 0.6 : 0), 0, Math.cos(t * 0.8 + i) * m * 0.5); }
       else if (a.state === "down" || a.state === "turn") { S(UAL, h(1) * -1.6, 0, 0.3 + h(2) * 1.1); S(UAR, h(3) * -1.6, 0, -0.3 - h(4) * 1.1); S(LAL, -h(5) * 1.2); S(LAR, -h(6) * 1.2); S(THL, -h(7) * 0.7, 0, h(8) * 0.35); S(THR, -h(9) * 0.7, 0, -h(10) * 0.35); S(CAL, h(7) * 1.1); S(CAR_, h(9) * 1.1); S(HEA, 0, (h(11) - 0.5) * 1.4); if (a.state === "turn" && a.t > 3) { const q = Math.sin(a.t * 26) * 0.15; S(CHE, q, q); S(NEC, -q * 2, q); } }
+      else if (a.state === "wait" && a.arms) { const q = a.kick * 0.06; S(UAR, -0.95 + q, 0, 0.42); S(LAR, -1.15); S(UAL, -1.3 + q, 0, -0.55); S(LAL, -0.45); S(THL, -0.28, 0, 0.1); S(CAL, 0.3); S(THR, 0.18, 0, -0.1); S(CAR_, 0.14); S(SPI, 0.06 - q); S(HEA, 0.08); hipY = -0.05; }
+      else if (a.state === "wait") { const q = Math.sin(a.phase); S(UAL, -2.7 + q * 0.12, 0, 0.35 + q * 0.4); S(UAR, -2.6 - q * 0.1, 0, -0.35 + q * 0.35); S(LAL, -0.4 - q * 0.2); S(LAR, -0.4 + q * 0.2); S(SPI, 0, 0, q * 0.06); S(HEA, -0.12); S(THL, -0.08, 0, 0.06); S(THR, 0.06, 0, -0.06); S(CAL, 0.12); }
       else if (a.state === "caught") { const q = time * 11 + a.seed * 9; S(SPI, -0.25 + Math.sin(q) * 0.14, Math.sin(q * 0.7) * 0.3); S(CHE, -0.15); S(HEA, -0.5, Math.sin(q * 0.6) * 0.5); S(UAL, -1.9 + Math.sin(q) * 0.5, 0, 0.5); S(UAR, -1.7 + Math.cos(q) * 0.6, 0, -0.5); S(LAL, -0.9 + Math.sin(q * 1.3) * 0.5); S(LAR, -0.9 + Math.cos(q * 1.2) * 0.5); S(THL, -0.3); S(CAL, 0.5); S(THR, 0.2); S(CAR_, 0.5); hipY = -0.07; }
       else if (a.crawl && a.zombie) { lean = 1.42; hipY = -0.72; S(UAL, -2.5 + s * 0.6, 0, 0.3); S(UAR, -2.5 - s * 0.6, 0, -0.3); S(LAL, -0.7 - s * 0.5); S(LAR, -0.7 + s * 0.5); S(NEC, -0.6); S(HEA, -0.45, Math.sin(time + a.seed * 9) * 0.3); S(THL, 0.1 + s * 0.15, 0, 0.15); S(THR, 0.1 - s * 0.15, 0, -0.15); S(CAL, 0.2); S(CAR_, 0.2); }
       else if (a.zombie) {
@@ -206,11 +234,12 @@ export class Crowd {
         else mul(W[i]!, P, L);
         this.data.set(W[i]!, rowO + i * 12);
       }
-      this.data.set(a.pal, rowO + NB * 12);
+      this.data.set(a.pal, rowO + NB * 12); if (a.stalk) { const put = (m: THREE.Matrix4, q: M) => m.set(q[0]!, q[1]!, q[2]!, q[3]!, q[4]!, q[5]!, q[6]!, q[7]!, q[8]!, q[9]!, q[10]!, q[11]!, 0, 0, 0, 1); put(this.hang.head, W[HEA]!); put(this.hang.spine, W[SPI]!); this.hang.on = true; }
     }
     this.tex.needsUpdate = true;
   }
 }
+const standing = (a: Agent) => !a.dead && a.state !== "fly" && a.state !== "down" && a.state !== "turn";
 const E0 = new Float32Array(NB * 3), L0 = mat(), F0 = mat(), F1 = mat(), T0 = mat(), T1 = mat();
 const texNoise = (t: number) => Math.sin(t * 1.7) * Math.sin(t * 2.9 + 1) + Math.sin(t * 7.1) * 0.3 * (Math.sin(t * 0.6) > 0.5 ? 1 : 0);
 void CURB; void SW;

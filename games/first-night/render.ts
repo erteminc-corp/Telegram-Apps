@@ -72,10 +72,10 @@ export class Pipeline {
           gl_FragColor=vec4(col,k)*clamp(fr*3.2,.0,1.)*wet; }`, { ...G, tCol: T(this.main.texture), uNoise: U.uNoise, uTime: U.uTime, uRain: U.uRain, uFlash: U.uFlash, uFar: U.uFar, viewMatrix: { value: new THREE.Matrix4() } }, { STEPS: Math.max(1, q.ssr), GROW: 1 }),
       // light scattered by the wet air, at a fraction of the resolution because it is smooth
       vol: mat(COMMON + `uniform sampler2D uNoise; uniform float uTime,uRain,uFar,uHead; uniform vec4 uLamps[LN]; uniform vec3 uLampCol,uHeadPos,uHeadDir,uCam;
-        float scat(vec3 o,vec3 r,vec3 l,float d){ vec3 q=o-l; float b=dot(r,q),c=dot(q,q); float s=1./sqrt(max(c-b*b,.02)); return s*(atan((d+b)*s)-atan(b*s)); }
+        float scat(vec3 o,vec3 r,vec3 l,float d,float e){ vec3 q=o-l; float b=dot(r,q),c=dot(q,q); float s=1./sqrt(max(c-b*b,e)); return s*(atan((d+b)*s)-atan(b*s)); }
         void main(){ float d=dep(v); vec3 r=(uCW*vec4(vpos(v,min(d,.99999)),1.)).xyz-uCam; float L=length(r); r/=L; if(d>=1.) L=uFar; L=min(L,uFar); float n=.75+.5*texture2D(uNoise,(uCam.xz+r.xz*min(L,26.))*.018+uTime*.006).r;
-          float g=0.; for(int i=0;i<LN;i++) if(uLamps[i].w>0.) g+=uLamps[i].w*scat(uCam,r,uLamps[i].xyz,L); vec3 c=uLampCol*g*(.034+.036*uRain)*n;
-          vec3 hp=uHeadPos+uHeadDir*3.2; float hs=scat(uCam,r,hp,L)*.6+scat(uCam,r,hp+uHeadDir*6.,L); c+=vec3(1.,.9,.74)*hs*uHead*(.020+.020*uRain)*n; gl_FragColor=vec4(c,1.); }`, { ...G, uCam: this.uCam, ...U }, { LN: q.lights }),
+          float g=0.; for(int i=0;i<LN;i++) if(uLamps[i].w>0.) g+=uLamps[i].w*scat(uCam,r,uLamps[i].xyz,L,.02); vec3 c=uLampCol*g*(.034+.036*uRain)*n;
+          vec3 hp=uHeadPos+uHeadDir*3.2; float hs=scat(uCam,r,hp,L,.6)*.6+scat(uCam,r,hp+uHeadDir*6.,L,.9); c+=vec3(1.,.9,.74)*hs*uHead*(.020+.020*uRain)*n; gl_FragColor=vec4(c,1.); }`, { ...G, uCam: this.uCam, ...U }, { LN: q.lights }),
       // fog that closes on the sky colour behind it, so the end of the built city never shows
       comp: mat(COMMON + `uniform sampler2D tCol,tAO,tSSR,tVol,uNoise; uniform float uTime,uRain,uFar; uniform vec3 uCam; ${SKY}
         void main(){ vec3 c=texture2D(tCol,v).rgb; float d=dep(v); bool sky=d>=1.; vec3 p=vpos(v,min(d,.99999)); vec3 r=(uCW*vec4(p,1.)).xyz-uCam; float L=length(r),far=sky?1.:smoothstep(.42,.97,length(r.xz)/uFar); r/=L;
