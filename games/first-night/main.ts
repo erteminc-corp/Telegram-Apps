@@ -1,0 +1,155 @@
+import * as THREE from "three";
+import { haptic, storage, tg } from "../../shared/telegram";
+import { loadModels } from "./assets";
+import { Car, type Input } from "./car";
+import { City, collide, rayWall, setSeed, xStreet, zStreet } from "./city";
+import { Crowd, type Agent } from "./crowd";
+import { Effects } from "./fx";
+import { cityMaterials, skyMaterial, U } from "./materials";
+import { Props } from "./props";
+import { Pipeline, QUALITY } from "./render";
+import { Sound } from "./sound";
+import { beam } from "./textures";
+import { angDiff, clamp, damp, lerp } from "./util";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+type Q = "auto" | keyof typeof QUALITY;
+const conf = { music: 70, sfx: 90, amb: 80, q: "auto" as Q, film: true, auto: false, best: 0 };
+const KEY = "first_night_v1"; const save = () => { void storage.set(KEY, JSON.stringify(conf)).catch(() => {}); };
+type Mode = "menu" | "drive" | "pause" | "over";
+let mode: Mode = "menu";
+
+// ---------- Telegram shell ----------
+type Full = { requestFullscreen?(): void; disableVerticalSwipes?(): void; enableClosingConfirmation?(): void; disableClosingConfirmation?(): void; setHeaderColor?(c: string): void; setBackgroundColor?(c: string): void; isVersionAtLeast(v: string): boolean; platform: string };
+const app = tg() as (ReturnType<typeof tg> & Full) | undefined;
+if (app) { app.ready(); app.expand(); const at = (v: string, f: () => void) => { try { if (app.isVersionAtLeast(v)) f(); } catch { /* unsupported client */ } }; at("6.1", () => { app.setHeaderColor?.("#07090d"); app.setBackgroundColor?.("#07090d"); }); at("7.7", () => app.disableVerticalSwipes?.()); at("8.0", () => { if (/ios|android/.test(app.platform)) app.requestFullscreen?.(); }); }
+const guard = (on: boolean) => { try { if (app?.isVersionAtLeast("6.2")) on ? app.enableClosingConfirmation?.() : app.disableClosingConfirmation?.(); } catch { /* */ } };
+
+const canvas = $<HTMLCanvasElement>("view"), sound = new Sound(); sound.preload();
+document.addEventListener("gesturestart", (e) => e.preventDefault()); document.addEventListener("contextmenu", (e) => e.preventDefault());
+
+async function boot() {
+  try { const s = await storage.get(KEY); if (s) Object.assign(conf, JSON.parse(s)); } catch { /* first run */ }
+  await Promise.race([Promise.all([document.fonts.load("600 74px Oswald", "АПТЕКА"), document.fonts.load("400 17px Oswald", "Їдь")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
+  const models = await loadModels();
+  const mobile = matchMedia("(pointer: coarse)").matches; const tier = (): keyof typeof QUALITY => (conf.q === "auto" ? autoTier : conf.q); let autoTier: keyof typeof QUALITY = mobile ? "medium" : "high", dyn = 1;
+  const r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", stencil: false, depth: false }); r.toneMapping = THREE.NoToneMapping; r.outputColorSpace = THREE.LinearSRGBColorSpace; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.info.autoReset = true;
+  const pipe = new Pipeline(r, QUALITY[tier()]), scene = pipe.scene, cam = new THREE.PerspectiveCamera(60, 1, 0.12, 220); cam.rotation.order = "YXZ";
+  const { mats, road } = cityMaterials();
+  // ---------- light ----------
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), skyMaterial()); sky.frustumCulled = false; sky.renderOrder = 5; scene.add(sky);
+  const es = new THREE.Scene(); es.add(new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), skyMaterial(true))); const pm = new THREE.PMREMGenerator(r); scene.environment = pm.fromScene(es, 0.01, 0.1, 100).texture; scene.environmentIntensity = 1;
+  const hemi = new THREE.HemisphereLight(0x8fa3cc, 0x3a2c22, 0.42); scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0x9db2e0, 0.5); sun.castShadow = true; scene.add(sun, sun.target); { const s = sun.shadow.camera; s.left = s.bottom = -34; s.right = s.top = 34; s.near = 1; s.far = 110; sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.05; }
+  const head = new THREE.SpotLight(0xffecd0, 1300, 60, 0.62, 0.35, 1.35); head.castShadow = true; head.map = beam(); head.shadow.camera.near = 0.4; head.shadow.bias = -0.0008; head.shadow.normalBias = 0.03; scene.add(head, head.target);
+  const tail = new THREE.PointLight(0xff2010, 0, 7, 1.6), bounce = new THREE.PointLight(0xffe2c0, 0, 14, 1.4); scene.add(tail, bounce);
+  const pool: THREE.SpotLight[] = []; U.uLamps.value = Array.from({ length: 6 }, () => new THREE.Vector4());
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), road); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+  const city = new City(scene, mats), car = new Car(models.car); scene.add(car.group); const fx = new Effects(pipe, scene); const wind = U.uWind.value;
+  // ---------- game state ----------
+  const st = { hp: 100, score: 0, dist: 0, kills: 0, civ: 0, t: 0, hurt: 0, safe: 0, shake: 0, near: 0, lastVer: -1, slow: 1, crow: 20 };
+  let toastT = 0; const toast = (s: string) => { const e = $("toast"); e.textContent = s; e.classList.add("on"); toastT = 1.8; };
+  const damage = (v: number) => { if (mode !== "drive") return; st.hp -= v; st.hurt = Math.min(1, st.hurt + v * 0.05); st.safe = 0; if (st.hp <= 0) finish(); };
+  const props = new Props(scene, {
+    knock: (t, x, z, s) => { const g = clamp(s / 9, 0.15, 1); if (t === "bin") { sound.play("bin", { x, z, gain: g }); sound.play("trash", { x, z, gain: g * 0.6 }); } else if (t === "can") sound.play("metal", { x, z, gain: g }); else if (t === "tin" || t === "bottle") sound.play("metal", { x, z, gain: g * 0.22, rate: 1.9 + Math.random() * 0.4 }); else sound.play(t === "bag" ? "trash" : "leaves", { x, z, gain: g * 0.8 }); if (t === "bin" || t === "can") { st.shake = Math.max(st.shake, g * 0.35); if (mode === "drive" && s > 4) haptic.impact("light"); } },
+    lamp: (x, z) => { sound.play("crash", { x, z, gain: 0.8 }); sound.play("metal", { x, z, gain: 0.8, rate: 0.7 }); fx.sparks(x, 2.6, z, 34, car.vx, car.vz); st.shake = 0.8; damage(2); haptic.impact("heavy"); },
+    carHit: (s, x, z) => { sound.play("crash", { x, z, gain: clamp(s / 11, 0.25, 1) }); fx.sparks(x, 0.7, z, Math.min(30, s * 3), car.vx, car.vz); st.shake = Math.max(st.shake, clamp(s / 11, 0.2, 1)); if (s > 4) damage((s - 4) * 0.9); haptic.impact("medium"); },
+  });
+  const crowd = new Crowd(models.people, scene, {
+    hit: (a, s) => { const g = clamp(s / 11, 0.35, 1); sound.play("flesh", { x: a.x, z: a.z, gain: g * 1.1, wet: 0.15 }); fx.blood(a.x, 0.9, a.z, car.vx * 0.7, car.vz * 0.7, 9); U.uBlood.value = Math.min(1, U.uBlood.value + 0.07); car.shove(0.955); st.shake = Math.max(st.shake, 0.45); if (mode !== "drive") return; haptic.impact("heavy"); if (a.zombie) { st.kills++; st.score += 25; damage(0.5); } else { st.civ++; st.score = Math.max(0, st.score - 100); toast("Це була людина. −100"); sound.play(crowd.sex(a) === "male" ? "manHit" : "womanScream", { x: a.x, z: a.z }); } },
+    scream: (a, k) => { const m = crowd.sex(a) === "male"; sound.play(m ? "manScream" : "womanScream", { x: a.x, z: a.z, gain: k === "caught" ? 1.15 : 0.85, gap: 0.35, rate: 0.9 + a.seed * 0.22, wet: 0.5 }); },
+    groan: (a, at) => sound.play(at ? "zombieAttack" : "zombie", { x: a.x, z: a.z, gain: at ? 0.95 : 0.75, gap: 0.25, rate: 0.82 + a.seed * 0.4, wet: 0.4 }),
+    claw: (a) => { sound.play("metal", { x: a.x, z: a.z, gain: 0.4, rate: 0.6 + Math.random() * 0.2 }); damage(1.5); st.shake = Math.max(st.shake, 0.2); },
+    turned: (a) => sound.play("zombieAttack", { x: a.x, z: a.z, gain: 0.9, wet: 0.5 }),
+  });
+  car.onCrash = (i, x, z) => { sound.play("crash", { x, z, gain: clamp(i / 10, 0.15, 1), gap: 0.2 }); if (i > 3) { fx.sparks(x, 0.7, z, Math.min(26, i * 3), car.vx, car.vz); haptic.impact("medium"); } st.shake = Math.max(st.shake, clamp(i / 10, 0, 1)); if (i > 4) damage((i - 4) * 1.05); };
+  fx.onThunder = (d, near) => sound.play("thunder", { delay: d, gain: 0.35 + near * 0.65, i: near > 0.5 ? [0, 1, 2][Math.floor(Math.random() * 3)]! : 3, rate: 0.85 + Math.random() * 0.25, bus: "amb", wet: 0.3 });
+
+  // ---------- sizes and quality ----------
+  const applyQuality = () => {
+    const q = QUALITY[tier()], w = innerWidth, h = innerHeight, k = Math.min(q.scale, devicePixelRatio || 1) * dyn; r.setPixelRatio(1); r.setSize(Math.round(w * k), Math.round(h * k), false); pipe.setup(Math.round(w * k), Math.round(h * k), q); pipe.film.value = conf.film ? 1 : 0;
+    cam.aspect = w / h; cam.fov = w < h ? 72 : 54; cam.updateProjectionMatrix(); for (const s of [sun, head]) { const n = s === sun ? q.shadow : Math.min(1024, q.shadow); if (s.shadow.mapSize.x !== n) { s.shadow.mapSize.set(n, n); s.shadow.map?.dispose(); s.shadow.map = null; } }
+    while (pool.length > q.lights) { const l = pool.pop()!; scene.remove(l, l.target); l.dispose(); } while (pool.length < q.lights) { const l = new THREE.SpotLight(0xff9b4a, 0, 19, 1.22, 0.85, 1.25); pool.push(l); scene.add(l, l.target); }
+    crowd.max = q.crowd; fx.quality(q.lights, q.rain);
+  };
+  addEventListener("resize", applyQuality); applyQuality();
+
+  // ---------- controls ----------
+  const keys = new Set<string>(), touch = { steer: 0, gas: 0, brake: 0 };
+  addEventListener("keydown", (e) => { if (e.repeat) return; keys.add(e.code); if (e.code === "Escape") mode === "drive" ? pause() : mode === "pause" && resume(); if (/Arrow|Space/.test(e.code) && mode === "drive") e.preventDefault(); }); addEventListener("keyup", (e) => keys.delete(e.code));
+  { const pad = $("steer"), knob = $("knob"); let id = -1, x0 = 0; const mv = (x: number) => { const d = clamp((x - x0) / 62, -1, 1); touch.steer = -Math.sign(d) * Math.abs(d) ** 1.35; knob.style.transform = `translateX(${d * 46}px)`; }, end = (e: PointerEvent) => { if (e.pointerId !== id) return; id = -1; touch.steer = 0; knob.style.transform = ""; };
+    pad.addEventListener("pointerdown", (e) => { if (id !== -1) return; id = e.pointerId; x0 = e.clientX; pad.setPointerCapture(id); mv(x0); e.preventDefault(); }); pad.addEventListener("pointermove", (e) => { if (e.pointerId === id) mv(e.clientX); }); pad.addEventListener("pointerup", end); pad.addEventListener("pointercancel", end);
+    for (const k of ["gas", "brake"] as const) { const b = $(k), off = () => { touch[k] = 0; b.classList.remove("on"); }; b.addEventListener("pointerdown", (e) => { b.setPointerCapture(e.pointerId); touch[k] = 1; b.classList.add("on"); e.preventDefault(); }); b.addEventListener("pointerup", off); b.addEventListener("pointercancel", off); b.addEventListener("lostpointercapture", off); } }
+  const read = (): Input => { const k = (...c: string[]) => (c.some((q) => keys.has(q)) ? 1 : 0), brake = Math.max(touch.brake, k("ArrowDown", "KeyS", "Space")); return { steer: clamp(touch.steer + k("ArrowLeft", "KeyA") - k("ArrowRight", "KeyD"), -1, 1), gas: brake ? 0 : Math.max(touch.gas, k("ArrowUp", "KeyW"), conf.auto ? 0.72 : 0), brake }; };
+
+  // ---------- screens ----------
+  const show = (id: string | null) => { for (const s of ["menu", "paused", "over", "settings", "credits"]) $(s).hidden = s !== id; $("hud").hidden = !(mode === "drive" && id === null); };
+  const base = () => (mode === "pause" ? "paused" : mode === "over" ? "over" : "menu"); const best = () => { $("best").textContent = conf.best ? `Рекорд: ${conf.best}` : ""; };
+  const reset = () => { const s = (Math.random() * 1e6) | 0; setSeed(s); city.clear(); props.clear(); crowd.clear(); fx.clear(); const z = zStreet(0) + 24; car.reset(xStreet(0, 0), z, 0); { const p = { x: car.x, z: car.z }; collide(p, 1.2); car.x = p.x; } for (let k = 0; k < 30; k++) city.update(car.x, car.z, 1); Object.assign(st, { hp: 100, score: 0, dist: 0, kills: 0, civ: 0, t: 0, hurt: 0, safe: 0, shake: 0, lastVer: -1, slow: 1 }); U.uBlood.value = 0; crowd.heat = 0; crowd.populate(car, 16, 60); camReady = false; };
+  const start = () => { void sound.start(); if (st.t > 0) reset(); mode = "drive"; st.near = 1; show(null); guard(true); toast(mobile ? "Ліворуч кермо, праворуч газ" : "WASD або стрілки"); toastT = 3.2; if (Math.random() < 0.9) setTimeout(() => sound.play("boom", { gain: 0.6, bus: "amb" }), 200); };
+  const pause = () => { if (mode !== "drive") return; mode = "pause"; keys.clear(); show("paused"); sound.muffled = 1; }, resume = () => { mode = "drive"; show(null); sound.muffled = 0; };
+  const finish = () => { mode = "over"; guard(false); haptic.notify("error"); sound.play("crash", { gain: 1 }); const rec = st.score > conf.best; if (rec) { conf.best = Math.floor(st.score); save(); } $("stats").innerHTML = [["Рахунок", Math.floor(st.score) + (rec ? ", рекорд" : "")], ["Відстань", `${Math.floor(st.dist)} м`], ["Збито зомбі", st.kills], ["Постраждало людей", st.civ]].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join(""); setTimeout(() => { if (mode === "over") show("over"); }, 1400); $("hud").hidden = true; best(); };
+  const toMenu = () => { mode = "menu"; guard(false); reset(); best(); show("menu"); sound.muffled = 0; };
+  $("play").onclick = start; $("again").onclick = () => { reset(); st.t = 0; start(); }; $("home").onclick = toMenu; $("quit").onclick = toMenu; $("resume").onclick = resume; $("pause").onclick = pause;
+  document.querySelectorAll<HTMLElement>("[data-open]").forEach((b) => (b.onclick = () => { void sound.start(); show(b.dataset.open!); })); document.querySelector<HTMLElement>("[data-back]")!.onclick = () => show("settings"); $("done").onclick = () => { save(); show(base()); };
+  for (const k of ["music", "sfx", "amb"] as const) { const e = $<HTMLInputElement>(`v-${k}`); e.value = String(conf[k]); const f = () => { conf[k] = +e.value; sound.set(k, (conf[k] / 100) ** 1.5 * 1.15); }; f(); e.oninput = f; e.onchange = () => { save(); if (k === "sfx") sound.play("womanScream", { gain: 0.6 }); }; }
+  for (const [v, n] of [["auto", "Авто"], ["low", "Легка"], ["medium", "Середня"], ["high", "Висока"]] as const) { const l = document.createElement("label"), i = document.createElement("input"); i.type = "radio"; i.name = "q"; i.checked = conf.q === v; i.onchange = () => { conf.q = v; dyn = 1; save(); applyQuality(); }; l.append(i, n); $("q").append(l); }
+  { const f = $<HTMLInputElement>("film"), a = $<HTMLInputElement>("auto"); f.checked = conf.film; a.checked = conf.auto; f.onchange = () => { conf.film = f.checked; pipe.film.value = f.checked ? 1 : 0; save(); }; a.onchange = () => { conf.auto = a.checked; save(); }; }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); sound.suspend(document.hidden); last = 0; });
+
+  // ---------- frame ----------
+  let camReady = false, camYaw = 0, last = 0, acc = 0, frames = 0; const cp = new THREE.Vector3(), ct = new THREE.Vector3(), hp3 = new THREE.Vector3();
+  const lit = () => { // nearest street lamps feed a small pool of real lights
+    const fx_ = Math.sin(camYaw), fz_ = Math.cos(camYaw), px = cam.position.x + fx_ * 13, pz = cam.position.z + fz_ * 13, c: [number, number, number, number, number][] = [];
+    for (const s of props.lamps) { const k = props.head(s, hp3); const d = Math.hypot(hp3.x - px, hp3.z - pz); if (d < 60) c.push([d, hp3.x, hp3.y, hp3.z, k]); } c.sort((a, b) => a[0] - b[0]); const edge = c[pool.length]?.[0] ?? 60;
+    pool.forEach((l, i) => { const v = U.uLamps.value[i]!, q = c[i]; if (!q) { l.intensity = 0; v.set(0, -50, 0, 0); return; } const w = q[4] * clamp((edge - q[0]) / 4, 0, 1); l.position.set(q[1], q[2], q[3]); l.target.position.set(q[1], 0, q[3]); l.intensity = 72 * w; v.set(q[1], q[2], q[3], w); });
+  };
+  let tickN = 0;
+  const step = (dt: number) => {
+    const live = mode === "drive", inp: Input = live ? read() : mode === "over" ? { steer: 0, gas: 0, brake: car.speed > 0.7 ? 0.4 : 0 } : { steer: 0, gas: 0, brake: 0 }; const ox = car.x, oz = car.z;
+    if (mode !== "menu") { car.update(dt, inp); st.t += dt; } else car.update(dt, inp);
+    if (++tickN % 4 === 0) city.update(car.x, car.z, 1, car.vx * 1.5, car.vz * 1.5); if (city.version !== st.lastVer) { st.lastVer = city.version; props.sync(city.chunks, car.x, car.z); }
+    const k = 1 + 0.4 * Math.sin(U.uTime.value * 0.31); wind.set(0.9 * k, 0.45 * k + 0.3 * Math.sin(U.uTime.value * 0.17));
+    props.update(dt, car, cam.position, wind, (q) => car.shove(q), (x, z) => { car.x += x; car.z += z; }); crowd.update(dt, car, mode !== "menu"); crowd.populate(car, 34, 1);
+    if (live) { const d = Math.hypot(car.x - ox, car.z - oz); if (d < 3) { st.dist += d; st.score += d * 0.4; } crowd.heat = clamp(st.t / 240, 0, 1); st.safe += dt; if (st.safe > 6 && st.hp < 100) st.hp = Math.min(100, st.hp + dt * 1.1); U.uBlood.value *= Math.exp(-dt * 0.006 * U.uRain.value); st.crow -= dt; if (st.crow < 0) { st.crow = 25 + Math.random() * 40; sound.play("crow", { gain: 0.5, x: car.x + 20 - Math.random() * 40, z: car.z + 25 }); } }
+    if (st.hp < 45 && mode !== "menu") { acc += dt * (st.hp < 20 ? 14 : 6); while (acc > 1) { acc--; const p = car.at((Math.random() - 0.5) * 0.7, 1.15, 1.6); fx.add({ x: p.x, y: p.y, z: p.z, vx: car.vx * 0.5, vy: 1, vz: car.vz * 0.5, kind: 1, life: 2, s0: 0.3, s1: 1.8, a: 0.4 }); } }
+    const sp = Math.abs(car.speed); if (sp > 6 && Math.random() < dt * sp * 1.6) { const s = Math.random() < 0.5 ? 1 : -1, p = car.at(s * 0.8, 0.12, -1.75); fx.add({ x: p.x, y: p.y, z: p.z, vx: car.vx * 0.45 + (Math.random() - 0.5), vy: 0.9, vz: car.vz * 0.45 + (Math.random() - 0.5), life: 0.55, s0: 0.25, s1: 1.1 + sp * 0.03, a: 0.08 + U.uRain.value * 0.12 }); }
+    if (Math.random() < dt * (3 + inp.gas * 9)) { const p = car.at(-0.62, 0.36, -2.45); fx.add({ x: p.x, y: p.y, z: p.z, vx: car.vx * 0.6 - Math.sin(car.yaw) * 0.8, vy: 0.25, vz: car.vz * 0.6 - Math.cos(car.yaw) * 0.8, life: 1.1, s0: 0.1, s1: 0.8, a: 0.16 }); }
+  };
+  const camera = (dt: number) => {
+    const sp = clamp(Math.abs(car.speed) / 20, 0, 1), menu = mode === "menu"; st.shake = Math.max(0, st.shake - dt * 2.2);
+    if (menu) { const a = car.yaw + Math.PI + 2.55 + Math.sin(U.uTime.value * 0.11) * 0.35, d = cam.aspect < 1 ? 6.9 : 6, q = Math.min(d, rayWall(car.x, car.z, Math.sin(a), Math.cos(a), d + 1) - 0.5); cp.set(car.x + Math.sin(a) * q, 1.05, car.z + Math.cos(a) * q); ct.set(car.x, cam.aspect < 1 ? 0.35 : 0.9, car.z); if (cam.aspect >= 1) { ct.x += Math.cos(a) * -1.6; ct.z += Math.sin(a) * 1.6; } camYaw = a + Math.PI; cam.position.copy(cp); camReady = false; }
+    else {
+      const back = car.speed < -1.5; if (!camReady) { camYaw = car.yaw; camReady = true; } camYaw += angDiff(car.yaw, camYaw) * (1 - Math.exp(-(back ? 2 : 4.2) * dt)); const d = (cam.aspect < 1 ? 6.6 : 5.9) + sp * 1.1, bx = -Math.sin(camYaw), bz = -Math.cos(camYaw), w = Math.min(d, rayWall(car.x, car.z, bx, bz, d + 1) - 0.4), h = 2.35 + sp * 0.15 + (d - w) * 0.42; const p = { x: car.x + bx * w, z: car.z + bz * w }; collide(p, 0.35); cp.set(p.x, h, p.z);
+      if (st.near > 0) { st.near = Math.max(0, st.near - dt * 0.8); const e = st.near ** 2 * (3 - 2 * st.near); cam.position.lerp(cp, 1 - e * 0.985); } else cam.position.set(cp.x, damp(cam.position.y, cp.y, 6, dt), cp.z); ct.set(car.x - bx * (3.2 + sp * 2), cam.aspect < 1 ? 1.0 : 1.25, car.z - bz * (3.2 + sp * 2));
+      const s = st.shake ** 2 * 0.16 + sp * sp * 0.006, t = U.uTime.value * 34; cam.position.x += Math.sin(t) * s; cam.position.y += Math.sin(t * 1.31 + 2) * s; ct.y += Math.sin(t * 0.9) * s * 1.5;
+    }
+    cam.lookAt(ct); cam.updateMatrixWorld();
+  };
+  const draw = (dt: number) => {
+    U.uTime.value = (U.uTime.value + dt) % 3600; camera(dt);
+    // lights
+    const o = 1 / 1.4, sx = Math.round(car.x + Math.sin(camYaw) * 12), sz = Math.round(car.z + Math.cos(camYaw) * 12); sun.target.position.set(sx, 0, sz); sun.position.set(sx + 26 * o, 62 * o, sz + 34 * o); sun.intensity = 0.5 + U.uFlash.value * 7; hemi.intensity = 0.42 + U.uFlash.value * 1.6;
+    const on = mode === "over" ? (Math.sin(U.uTime.value * 31) > 0.3 ? 0.5 : 0.1) : 1, p = car.at(0, 1.2, 2.4), f = car.at(0, 0.1, 13); head.position.copy(p); head.target.position.copy(f); head.intensity = 1300 * on; U.uHeadPos.value.copy(p); U.uHeadDir.value.set(f.x - p.x, f.y - p.y, f.z - p.z).normalize(); U.uHead.value = on; car.mat("lamp").emissiveIntensity = 7 * on;
+    const wd = rayWall(car.x, car.z, Math.sin(car.yaw), Math.cos(car.yaw), 34) - 2.4; bounce.position.copy(car.at(0, 1.3, 2.4 + Math.max(0.3, wd - 1.4))); bounce.intensity = (on * 6 * clamp(1 - wd / 32, 0, 1) * clamp(wd / 5, 0.15, 1)) / (1 + wd * 0.06); const tp = car.at(0, 0.42, -3.2); tail.position.copy(tp); tail.intensity = car.braking ? 6 : 1.1;
+    for (const c of city.chunks.values()) { const b = c.rect, d = Math.hypot(Math.max(b.x0 - cam.position.x, 0, cam.position.x - b.x1), Math.max(b.z0 - cam.position.z, 0, cam.position.z - b.z1)); for (const m of c.group.children as THREE.Mesh[]) { if (m.name === "metal") m.visible = d < 38; else if (m.name === "detail") m.castShadow = d < 12 && pipe.q.name === "high"; } }
+    lit(); fx.update(dt, cam.position, city.chunks.values(), wind, 1); ground.position.set(Math.round(car.x), 0, Math.round(car.z)); sky.position.copy(cam.position); st.hurt = Math.max(0, st.hurt - dt * 0.9); pipe.damage.value = st.hurt + (mode === "drive" && st.hp < 25 ? 0.18 + 0.1 * Math.sin(U.uTime.value * 6) : 0);
+    pipe.render(cam);
+  };
+  const hud = (dt: number) => { $("score").textContent = String(Math.floor(st.score)); $("dist").textContent = `${Math.floor(st.dist)} м`; $("speed").textContent = String(Math.round(Math.abs(car.speed) * 3.6)); $("hp").style.transform = `scaleX(${clamp(st.hp / 100, 0, 1)})`; $("hp").parentElement!.classList.toggle("low", st.hp < 30); if (toastT > 0 && (toastT -= dt) <= 0) $("toast").classList.remove("on"); };
+  let slow = 0, fast = 0;
+  const adapt = (ms: number) => { // keep it smooth: lower resolution first, then the whole tier
+    if (conf.q !== "auto" || document.hidden) return; slow = ms > 23 ? slow + ms : Math.max(0, slow - ms * 0.5); fast = ms < 17.5 ? fast + ms : 0;
+    if (slow > 1500) { slow = 0; if (dyn > 0.7) dyn *= 0.86; else if (autoTier === "high") { autoTier = "medium"; dyn = 1; } else if (autoTier === "medium") { autoTier = "low"; dyn = 1; } else return; applyQuality(); } else if (fast > 14000 && dyn < 1) { fast = 0; dyn = Math.min(1, dyn / 0.92); applyQuality(); }
+  };
+  const tick = (now: number) => {
+    requestAnimationFrame(tick); if (!last) { last = now; return; } const raw = now - last; last = now; const dt = Math.min(raw / 1000, 0.05); frames++; if (frames > 40 && raw < 400) adapt(raw);
+    if (mode === "pause") { if (frames % 3) return; draw(0.0001); } else { const s = mode === "over" ? 0.35 : 1, n = dt > 0.026 ? 2 : 1; for (let i = 0; i < n; i++) step((dt * s) / n); draw(dt * s); hud(dt); }
+    sound.listener(cam.position.x, cam.position.z, camYaw); sound.frame({ rpm: car.rpm, gas: car.gas, speed: car.speed, slip: car.slip, rain: U.uRain.value, wind: 0.5 + 0.4 * Math.sin(U.uTime.value * 0.31), panic: lerp(0.75, 0.4, crowd.heat), alive: mode === "over" ? 0.25 : 1, menu: mode === "menu" });
+  };
+  reset(); best(); step(0.016); draw(0.016); await r.compileAsync(scene, cam).catch(() => {});
+  const b = $<HTMLButtonElement>("play"); b.disabled = false; b.textContent = "Їхати"; if (!location.hash.includes("test")) requestAnimationFrame(tick);
+  if (import.meta.env.DEV || location.hash.includes("test")) Object.assign(window, { G: { car, crowd, props, city, fx, st, pipe, cam, r, U, conf, step, draw, hud, start, keys, touch, reset, applyQuality, setMode: (m: Mode) => (mode = m), setTier: (q: Q) => { conf.q = q; applyQuality(); }, agents: (): Agent[] => crowd.agents } });
+}
+boot().catch((e) => { console.error(e); const b = $<HTMLButtonElement>("play"); b.textContent = "Не вдалося запустити 3D"; $("tag").textContent = "Онови Telegram або відкрий гру в Safari."; });
