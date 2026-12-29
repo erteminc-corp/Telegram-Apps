@@ -1,0 +1,196 @@
+// People and the infected: one instanced, GPU-skinned draw per body type.
+// Poses are computed on the CPU for a 17-bone rig and sent as a bone texture.
+import * as THREE from "three";
+import { peopleMeta } from "./assets";
+import { CURB, SW, blockRect, collide, colOf, groundY, rowOf, xStreet, xWidth, zStreet, zWidth } from "./city";
+import { U } from "./materials";
+import { angDiff, clamp, damp, hash, lerp, pick, rng, smooth } from "./util";
+
+const NB = 17, TEX = NB * 3 + 5, MAX = 64;
+const [PEL, SPI, CHE, NEC, HEA, UAL, LAL, HAL, UAR, LAR, HAR, THL, CAL, FOL, THR, CAR_, FOR] = Array.from({ length: NB }, (_, i) => i) as number[] as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
+const PARENT = [-1, PEL, SPI, CHE, NEC, CHE, UAL, LAL, CHE, UAR, LAR, PEL, THL, CAL, PEL, THR, CAR_];
+type State = "walk" | "flee" | "wander" | "chase" | "attack" | "caught" | "turn" | "fly" | "down";
+export interface Agent {
+  body: number; zombie: boolean; state: State; x: number; y: number; z: number; yaw: number; spd: number; want: number; phase: number; t: number; seed: number; runner: boolean; cw: number;
+  vx: number; vy: number; vz: number; rx: number; ry: number; rz: number; wx: number; wy: number; wz: number; blood: number; scale: number; foe: Agent | null; voice: number; dead: boolean; crawl: boolean; pal: Float32Array; tx: number; tz: number; turn: number; hitCd: number;
+}
+export interface CrowdEvents { hit(a: Agent, speed: number): void; scream(a: Agent, kind: "panic" | "caught"): void; groan(a: Agent, attack: boolean): void; claw(a: Agent): void; turned(a: Agent): void }
+export interface CarBody { x: number; z: number; yaw: number; vx: number; vz: number; speed: number; hl: number; hw: number }
+
+type M = Float32Array; // 3x4 row-major
+const mat = (): M => new Float32Array(12);
+function mul(o: M, a: M, b: M) {
+  for (let r = 0; r < 3; r++) { const i = r * 4, x = a[i]!, y = a[i + 1]!, z = a[i + 2]!; for (let c = 0; c < 4; c++) o[i + c] = x * b[c]! + y * b[4 + c]! + z * b[8 + c]! + (c === 3 ? a[i + 3]! : 0); }
+}
+/** Rotation (Y * X * Z order) about a pivot, plus optional translation. */
+function rot(o: M, x: number, y: number, z: number, p: readonly number[], tx = 0, ty = 0, tz = 0) {
+  const cx = Math.cos(x), sx = Math.sin(x), cy = Math.cos(y), sy = Math.sin(y), cz = Math.cos(z), sz = Math.sin(z);
+  o[0] = cy * cz + sy * sx * sz; o[1] = -cy * sz + sy * sx * cz; o[2] = sy * cx; o[4] = cx * sz; o[5] = cx * cz; o[6] = -sx; o[8] = -sy * cz + cy * sx * sz; o[9] = sy * sz + cy * sx * cz; o[10] = cy * cx;
+  const [a, b, c] = p as [number, number, number]; o[3] = a + tx - (o[0]! * a + o[1]! * b + o[2]! * c); o[7] = b + ty - (o[4]! * a + o[5]! * b + o[6]! * c); o[11] = c + tz - (o[8]! * a + o[9]! * b + o[10]! * c);
+}
+const SKIN = [[0.78, 0.56, 0.44], [0.68, 0.47, 0.35], [0.5, 0.33, 0.24], [0.84, 0.64, 0.53], [0.34, 0.22, 0.16]], ZSKIN = [[0.42, 0.46, 0.36], [0.5, 0.48, 0.4], [0.36, 0.4, 0.38]];
+const TOPS = [[0.45, 0.1, 0.09], [0.12, 0.2, 0.34], [0.55, 0.52, 0.44], [0.12, 0.13, 0.14], [0.16, 0.28, 0.2], [0.6, 0.42, 0.12], [0.3, 0.22, 0.32], [0.62, 0.6, 0.58], [0.2, 0.32, 0.4]], PANTS = [[0.1, 0.13, 0.2], [0.09, 0.09, 0.1], [0.27, 0.23, 0.17], [0.18, 0.2, 0.22]], HAIR = [[0.05, 0.035, 0.025], [0.14, 0.08, 0.04], [0.35, 0.24, 0.12], [0.3, 0.3, 0.3], [0.22, 0.07, 0.03]];
+
+export class Crowd {
+  agents: Agent[] = []; max = 40; heat = 0; private tex: THREE.DataTexture; private data: Float32Array; private meshes: THREE.Mesh[] = []; private joints: number[][][]; private sexes: string[]; private r = rng((Math.random() * 1e9) | 0);
+  private w = Array.from({ length: NB }, mat); private l = mat(); private tmp = mat(); private fix: number[][];
+  constructor(geos: Record<string, THREE.BufferGeometry>, scene: THREE.Scene, private ev: CrowdEvents) {
+    const chars = Object.entries(peopleMeta.chars); this.joints = chars.map(([, c]) => c.joints); this.sexes = chars.map(([, c]) => c.sex);
+    // angle that brings the A-pose arm down to the side
+    this.fix = this.joints.map((j) => { const a = j[UAL]!, b = j[LAL]!; return [Math.atan2(a[1]! - b[1]!, b[0]! - a[0]!) - 1.42]; });
+    this.data = new Float32Array(TEX * MAX * chars.length * 4); this.tex = new THREE.DataTexture(this.data as Float32Array<ArrayBuffer>, TEX, MAX * chars.length, THREE.RGBAFormat, THREE.FloatType); this.tex.needsUpdate = true;
+    chars.forEach(([name], b) => {
+      const g = new THREE.InstancedBufferGeometry(); const s = geos[name]!; g.index = s.index; for (const k of Object.keys(s.attributes)) g.setAttribute(k, s.attributes[k]!); g.instanceCount = 0;
+      const u = { uBones: { value: this.tex }, uRow: { value: b * MAX }, uMouth: { value: chars[b]![1].height - 0.19 } };
+      const vert = (v: string, depth: boolean) => v.replace("#include <common>", `#include <common>
+        attribute vec4 aBone,aWeight; attribute vec2 aInfo; uniform sampler2D uBones; uniform float uRow; varying vec3 vRest; varying vec2 vInfo; flat varying int vRow;
+        mat4 boneM(float b){ int x=int(b)*3,y=int(uRow)+gl_InstanceID; return transpose(mat4(texelFetch(uBones,ivec2(x,y),0),texelFetch(uBones,ivec2(x+1,y),0),texelFetch(uBones,ivec2(x+2,y),0),vec4(0.,0.,0.,1.))); }`)
+        .replace(depth ? "#include <begin_vertex>" : "#include <beginnormal_vertex>", `mat4 sk=boneM(aBone.x)*aWeight.x+boneM(aBone.y)*aWeight.y+boneM(aBone.z)*aWeight.z+boneM(aBone.w)*aWeight.w; ${depth ? "" : "vec3 objectNormal=mat3(sk)*normal;"} ${depth ? "vec3 transformed=(sk*vec4(position,1.)).xyz;" : ""}`)
+        .replace("#include <begin_vertex>", "vec3 transformed=(sk*vec4(position,1.)).xyz; vRest=position; vInfo=aInfo; vRow=int(uRow)+gl_InstanceID;");
+      const m = new THREE.MeshStandardMaterial({ roughness: 0.7, envMapIntensity: 0.55 });
+      m.onBeforeCompile = (sh) => {
+        Object.assign(sh.uniforms, U, u); sh.vertexShader = vert(sh.vertexShader, false);
+        sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vRest; varying vec2 vInfo; flat varying int vRow; uniform sampler2D uBones,uNoise; float gRough;")
+          .replace("#include <color_fragment>", `int reg=int(vInfo.x+.5); vec4 A=texelFetch(uBones,ivec2(${NB * 3},vRow),0),B=texelFetch(uBones,ivec2(${NB * 3 + 1},vRow),0),C=texelFetch(uBones,ivec2(${NB * 3 + 2},vRow),0),D=texelFetch(uBones,ivec2(${NB * 3 + 3},vRow),0);
+            float blood=A.a,sd=B.a,zz=C.a; vec2 ru=vec2(vRest.x+vRest.z*.7,vRest.y); vec4 n1=texture2D(uNoise,ru*1.1+sd),n2=texture2D(uNoise,ru*4.3+sd*3.); vec3 col; gRough=.78;
+            if(reg==0){ col=A.rgb*(.86+.3*n2.g); col=mix(col,col*vec3(1.12,.78,.74),(1.-zz)*smoothstep(.4,.7,n1.g)*.5); col=mix(col,vec3(.16,.13,.15),zz*smoothstep(.55,.7,n1.r)*.55); gRough=.48; }
+            else if(reg==1){ float pat=D.a; col=B.rgb; if(pat>.7) col*=mix(.55,1.,step(.5,fract(vRest.y*13.))); else if(pat>.5) col*=mix(.6,1.,step(.5,fract(vRest.y*9.)))*mix(.6,1.,step(.5,fract(vRest.x*9.+.25))); if(pat<.18) col*=mix(1.,.45,smoothstep(.012,.006,abs(vRest.x))*step(0.,vRest.z)); col*=.72+.5*n2.b; }
+            else if(reg==2) col=C.rgb*(.7+.5*n2.b); else if(reg==3){ col=vec3(.045,.04,.038); gRough=.4; } else if(reg==4){ col=D.rgb*(.55+.8*texture2D(uNoise,vec2(vRest.x*9.+vRest.z*5.,vRest.y*.6)).a); gRough=.5; } else { col=mix(vec3(.75),vec3(.62,.60,.42),zz); gRough=.12; }
+            float mouth=exp(-pow(length((vRest-vec3(0.,uMouth,.11))*vec3(24.,24.,8.)),2.))*zz; float bl=smoothstep(.70,.75,n1.b*.5+n2.a*.25+n1.a*.25+blood*.135+mouth*.6); bl*=step(.02,blood); col=mix(col,vec3(.16,.010,.008)*(.7+.6*n2.r),bl*.93); gRough=mix(gRough,.34,bl);
+            col*=mix(1.,.7,zz*n1.r); diffuseColor.rgb=col*mix(.35,1.,vInfo.y);`)
+          .replace("#include <roughnessmap_fragment>", "float roughnessFactor=gRough*mix(1.,.85,uRainW);").replace("uniform sampler2D uBones,uNoise;", "uniform sampler2D uBones,uNoise; uniform float uRainW,uMouth;");
+        sh.uniforms.uRainW = U.uRain;
+      }; m.customProgramCacheKey = () => "crowd";
+      const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); d.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, u); sh.vertexShader = vert(sh.vertexShader, true); }; d.customProgramCacheKey = () => "crowdDepth";
+      const mesh = new THREE.Mesh(g, m); mesh.customDepthMaterial = d; mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh); this.meshes.push(mesh);
+      // uRow differs per body although the program is shared
+      m.userData.u = u;
+    });
+  }
+  sex(a: Agent) { return this.sexes[a.body]!; }
+  private palette(a: Agent) {
+    const r = rng((a.seed * 1e9) | 0), p = a.pal, s = pick(r, a.zombie ? ZSKIN : SKIN), t = pick(r, TOPS), q = pick(r, PANTS), h = pick(r, HAIR), k = a.zombie ? 0.7 : 1; r();
+    p.set([s[0]!, s[1]!, s[2]!, a.blood, t[0]! * k, t[1]! * k, t[2]! * k, a.seed * 7.3 % 1, q[0]! * k, q[1]! * k, q[2]! * k, a.zombie ? 1 : 0, h[0]!, h[1]!, h[2]!, r()]);
+  }
+  private make(x: number, z: number, zombie: boolean): Agent {
+    const r = this.r, a: Agent = { body: Math.floor(r() * this.meshes.length), zombie, state: zombie ? "wander" : "walk", x, y: groundY(x, z), z, yaw: r() * 6.28, spd: 0, want: 0, phase: r() * 6.28, t: r() * 4, seed: r(), runner: zombie && r() < 0.16 + this.heat * 0.25, cw: r() < 0.5 ? 1 : -1, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, blood: zombie ? 0.25 + r() * 0.75 : 0, scale: 0.95 + r() * 0.1, foe: null, voice: 1 + r() * 6, dead: false, crawl: zombie && r() < 0.07, pal: new Float32Array(16), tx: x, tz: z, turn: 0, hitCd: 0 };
+    this.palette(a); this.agents.push(a); return a;
+  }
+  clear() { this.agents.length = 0; }
+  /** Random spot on a street or pavement at a distance the fog can hide. */
+  private spot(cx: number, cz: number, dx: number, dz: number, near: number, far: number): [number, number] | null {
+    const r = this.r;
+    for (let k = 0; k < 14; k++) {
+      const d = lerp(near, far, r()), a = Math.atan2(dx, dz) + (r() - 0.5) * (r() < 0.75 ? 1.5 : 6.28), px = cx + Math.sin(a) * d, pz = cz + Math.cos(a) * d; let x: number, z: number;
+      if (r() < 0.5) { const j = rowOf(pz + 20), h = zWidth(j) / 2 - 0.7; z = zStreet(j) + (r() * 2 - 1) * h; x = px; } else { const j = rowOf(pz), i = colOf(px + 20, j), h = xWidth(i, j) / 2 - 0.7; x = xStreet(i, j) + (r() * 2 - 1) * h; z = pz; }
+      const e = Math.hypot(x - cx, z - cz); if (e < near || e > far + 25) continue; const q = { x, z }; if (collide(q, 0.5)) continue; return [x, z];
+    }
+    return null;
+  }
+  populate(car: CarBody, near: number, budget: number) {
+    const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), r = this.r;
+    this.agents = this.agents.filter((a) => { const dx = a.x - car.x, dz = a.z - car.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / (d || 1); return d < 95 && !(d > 34 && f < -0.2) && !(a.dead && a.t > 14 && f < 0.2); });
+    while (budget-- > 0 && this.agents.length < this.max) {
+      const s = this.spot(car.x, car.z, fx, fz, near, 78); if (!s) break;
+      const roll = r(), civ = 0.4 - this.heat * 0.2;
+      if (roll < civ) this.make(s[0], s[1], false);
+      else if (roll < civ + 0.16 && this.agents.length < this.max - 3) { // someone already running for their life
+        const p = this.make(s[0], s[1], false); p.state = "flee"; const n = 1 + Math.floor(r() * 3); for (let k = 0; k < n; k++) { const q = { x: s[0] + (r() - 0.5) * 7, z: s[1] + (r() - 0.5) * 7 }; collide(q, 0.4); const z = this.make(q.x, q.z, true); z.state = "chase"; z.foe = p; z.runner = z.runner || r() < 0.5; z.crawl = false; }
+      } else if (roll < civ + 0.3 && this.heat > 0.15) { for (let k = 0; k < 4 && this.agents.length < this.max; k++) { const q = { x: s[0] + (r() - 0.5) * 6, z: s[1] + (r() - 0.5) * 6 }; collide(q, 0.4); this.make(q.x, q.z, true); } }
+      else this.make(s[0], s[1], true);
+    }
+  }
+  /** Next corner of the pavement loop around the agent's block. */
+  private corner(a: Agent) {
+    const j = rowOf(a.z), b = blockRect(colOf(a.x, j), j), o = 0.55 + (a.seed * 3 % 1) * 0.75, c = [[b.x0 - o, b.z0 - o], [b.x1 + o, b.z0 - o], [b.x1 + o, b.z1 + o], [b.x0 - o, b.z1 + o]] as const; let k = 0;
+    const side = [a.z - (b.z0 - o), b.x1 + o - a.x, b.z1 + o - a.z, a.x - (b.x0 - o)].map(Math.abs); const s = side.indexOf(Math.min(...side)); k = a.cw > 0 ? (s + 1) % 4 : s; const t = c[k]!; a.tx = t[0]; a.tz = t[1];
+    if (Math.hypot(a.x - a.tx, a.z - a.tz) < 0.9) { const u = c[(k + a.cw + 4) % 4]!; a.tx = u[0]; a.tz = u[1]; }
+  }
+  update(dt: number, car: CarBody, active: boolean) {
+    const n = this.agents.length, fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), r = this.r;
+    for (let i = 0; i < n; i++) {
+      const a = this.agents[i]!; a.t += dt; a.hitCd -= dt; const cdx = car.x - a.x, cdz = car.z - a.z, cd = Math.hypot(cdx, cdz);
+      if (a.state === "fly") {
+        a.vy -= 13 * dt; a.x += a.vx * dt; a.y += a.vy * dt; a.z += a.vz * dt; a.rx += a.wx * dt; a.ry += a.wy * dt; a.rz += a.wz * dt; const wn = { x: 0, z: 0 }, q = { x: a.x, z: a.z };
+        if (collide(q, 0.35, wn)) { a.x = q.x; a.z = q.z; const d = a.vx * wn.x + a.vz * wn.z; if (d < 0) { a.vx -= 1.4 * d * wn.x; a.vz -= 1.4 * d * wn.z; } }
+        const g = groundY(a.x, a.z); if (a.y < g) { a.y = g; if (a.vy < -3) { a.vy *= -0.28; a.vx *= 0.6; a.vz *= 0.6; a.wx *= 0.4; a.wy *= 0.4; a.wz *= 0.4; } else { a.state = "down"; a.t = 0; a.dead = true; a.vy = 0; a.rx = angDiff(a.rx, 0); a.rz = angDiff(a.rz, 0); a.wx = a.rx > 0 ? 1.52 : -1.52; } }
+        continue;
+      }
+      if (a.state === "down") { a.rx = damp(a.rx, a.wx, 9, dt); a.rz = damp(a.rz, 0, 9, dt); const k = Math.exp(-4 * dt); a.x += a.vx * dt; a.z += a.vz * dt; a.vx *= k; a.vz *= k; continue; }
+      if (a.state === "turn") { // bitten: lies still, then gets up as one of them
+        if (a.t > 3.4) { a.turn = 1; if (!a.zombie) { a.zombie = true; a.blood = 0.8; a.runner = r() < 0.6; this.palette(a); this.ev.turned(a); } }
+        a.rx = a.t < 0.7 ? smooth(0, 0.7, a.t) * 1.5 : a.t > 4 ? 1.5 * (1 - smooth(4, 5.4, a.t)) : 1.5; if (a.t > 5.5) { a.state = "wander"; a.rx = 0; a.turn = 0; } continue;
+      }
+      // --- being hit by the car
+      const lx = -cdx * fz + cdz * fx, lz = -cdx * fx - cdz * fz, rel = car.speed; // car space: x right, z forward
+      if (active && Math.abs(lx) < car.hw + 0.24 && Math.abs(lz) < car.hl + 0.24) {
+        if (Math.abs(rel) > 3.2) {
+          const s = Math.hypot(car.vx, car.vz), up = 1.6 + s * 0.2 * (0.7 + r() * 0.6), side = Math.sign(lx || 1) * (Math.abs(lx) / car.hw) * s * 0.32; a.state = "fly"; a.t = 0; a.foe = null; a.vx = car.vx * (0.75 + r() * 0.4) + fz * side; a.vz = car.vz * (0.75 + r() * 0.4) - fx * side; a.vy = up; a.wx = (r() - 0.3) * s * 0.9; a.wy = (r() - 0.5) * s * 0.8; a.wz = (r() - 0.5) * s * 0.7; a.blood = Math.min(1, a.blood + 0.45); a.pal[3] = a.blood; this.ev.hit(a, s); continue;
+        }
+        const px = Math.abs(lx) / car.hw > Math.abs(lz) / car.hl ? Math.sign(lx || 1) : 0, pz = px ? 0 : Math.sign(lz || 1), ex = px ? (car.hw + 0.25 - Math.abs(lx)) * px : 0, ez = pz ? (car.hl + 0.25 - Math.abs(lz)) * pz : 0; a.x += fz * ex + fx * ez; a.z += -fx * ex + fz * ez;
+      }
+      let tx = a.tx, tz = a.tz, turnRate = 3;
+      if (a.zombie) {
+        // --- infected
+        if (a.foe && (a.foe.zombie || a.foe.dead || a.foe.state === "turn")) a.foe = null;
+        if (!a.foe && (i + Math.floor(a.t * 4)) % 9 === 0) { let best = 15; for (const p of this.agents) if (!p.zombie && !p.dead && p.state !== "turn" && p.state !== "fly") { const d = Math.hypot(p.x - a.x, p.z - a.z); if (d < best) { best = d; a.foe = p; } } }
+        const fd = a.foe ? Math.hypot(a.foe.x - a.x, a.foe.z - a.z) : 1e9, sees = cd < 26 && active; const reach = Math.max(Math.abs(lx) - car.hw, Math.abs(lz) - car.hl);
+        if (sees && cd < fd + 4) { a.state = "chase"; tx = car.x + fz * clamp(lx, -car.hw, car.hw) + fx * clamp(lz, -car.hl, car.hl); tz = car.z - fx * clamp(lx, -car.hw, car.hw) + fz * clamp(lz, -car.hl, car.hl); a.want = a.crawl ? 0.7 : a.runner ? 4.6 : 1.7 + a.seed * 0.9; if (reach < 0.75) { a.state = "attack"; a.want = 0.2; if (a.hitCd < 0) { a.hitCd = 0.7 + r() * 0.5; this.ev.claw(a); } } }
+        else if (a.foe) { a.state = "chase"; tx = a.foe.x; tz = a.foe.z; a.want = a.crawl ? 0.7 : a.runner ? 4.4 : 2; if (fd < 0.75) { const p = a.foe; if (p.state !== "caught") { p.state = "caught"; p.t = 0; this.ev.scream(p, "caught"); } a.want = 0; a.state = "attack"; p.blood = Math.min(1, p.blood + dt * 0.5); p.pal[3] = p.blood; if (p.t > 2.6) { p.state = "turn"; p.t = 0; a.foe = null; a.state = "wander"; } } }
+        else { a.state = "wander"; a.want = a.crawl ? 0.35 : 0.55 + a.seed * 0.5; if (a.t > 5 + a.seed * 5 || Math.hypot(tx - a.x, tz - a.z) < 0.8) { a.t = 0; const s = this.spot(a.x, a.z, r() - 0.5, r() - 0.5, 4, 14); if (s) { a.tx = s[0]; a.tz = s[1]; } } }
+        a.voice -= dt; if (a.voice < 0) { a.voice = 2.5 + r() * 7; if (cd < 34) this.ev.groan(a, a.state === "chase" || a.state === "attack"); }
+      } else if (a.state === "caught") { a.want = 0; if (a.t > 4) a.state = "flee"; }
+      else {
+        // --- civilians
+        let ax = 0, az = 0, danger = 0; for (const q of this.agents) if (q.zombie && !q.dead && q.state !== "turn") { const dx = a.x - q.x, dz = a.z - q.z, d = Math.hypot(dx, dz); if (d < 11 && d > 0.01) { const k = (11 - d) / 11; ax += (dx / d) * k; az += (dz / d) * k; danger += k; } }
+        const closing = (car.vx * -cdx + car.vz * -cdz) / (cd || 1); if (cd < 16 && closing > 4 && Math.abs(lx) < 3) { const s = Math.sign(lx || a.cw), k = 1.6; ax += fz * s * k; az += -fx * s * k; danger += k; }
+        if (danger > 0.12) { if (a.state !== "flee" && a.voice < 3) { this.ev.scream(a, "panic"); a.voice = 5 + r() * 6; } a.state = "flee"; a.t = 0; const l = Math.hypot(ax, az) || 1; tx = a.x + (ax / l) * 6; tz = a.z + (az / l) * 6; a.tx = tx; a.tz = tz; } else if (a.state === "flee" && a.t > 5) a.state = "walk";
+        a.voice -= dt; if (a.state === "flee") { a.want = 4.3 + a.seed * 1.4; turnRate = 7; if (a.t > 0.1 && Math.hypot(tx - a.x, tz - a.z) < 1.5) { a.tx = a.x + Math.sin(a.yaw) * 8; a.tz = a.z + Math.cos(a.yaw) * 8; } if (a.voice < 0) { a.voice = 4 + r() * 8; if (cd < 45) this.ev.scream(a, "panic"); } }
+        else { a.want = 1.3 + a.seed * 0.4; if (Math.hypot(tx - a.x, tz - a.z) < 1 || a.t > 1.5) { a.t = 0; this.corner(a); } }
+      }
+      a.yaw += clamp(angDiff(Math.atan2(tx - a.x, tz - a.z), a.yaw), -turnRate * dt, turnRate * dt); a.spd = damp(a.spd, a.want, 5, dt);
+      let sx = 0, sz = 0; for (let k = 0; k < n; k++) if (k !== i) { const q = this.agents[k]!, dx = a.x - q.x, dz = a.z - q.z, d2 = dx * dx + dz * dz; if (d2 < 0.36 && d2 > 1e-5 && !q.dead && q.state !== "fly" && q !== a.foe && q.foe !== a) { const d = Math.sqrt(d2); sx += (dx / d) * (0.6 - d); sz += (dz / d) * (0.6 - d); } }
+      const mv = a.spd * dt * (a.zombie && !a.runner && !a.crawl ? 0.7 + 0.5 * Math.abs(Math.sin(a.phase)) : 1); a.x += Math.sin(a.yaw) * mv + sx * 4 * dt; a.z += Math.cos(a.yaw) * mv + sz * 4 * dt; const q = { x: a.x, z: a.z }; if (collide(q, 0.38)) { a.x = q.x; a.z = q.z; if (a.state === "wander") a.t += dt * 6; }
+      a.phase += mv * (a.crawl ? 5 : a.spd > 3 ? 2.35 : 3.9) / a.scale; a.y = damp(a.y, groundY(a.x, a.z), 14, dt);
+    }
+    this.pose();
+  }
+  private pose() {
+    const cnt = this.meshes.map(() => 0), time = U.uTime.value;
+    for (const a of this.agents) {
+      const b = a.body, k = cnt[b]!; if (k >= MAX) continue; cnt[b] = k + 1; const J = this.joints[b]!, W = this.w, fx = this.fix[b]![0]!;
+      const e = Array.from(E0) as number[]; const s = Math.sin(a.phase), c = Math.cos(a.phase), S = (i: number, x: number, y = 0, z = 0) => { e[i * 3] = x; e[i * 3 + 1] = y; e[i * 3 + 2] = z; }; let hipY = 0, lean = 0, rollZ = 0; const h = (q: number) => hash((a.seed * 1e6) | 0, q);
+      const run = a.spd > 2.9;
+      if (a.state === "fly") { const t = a.t * 9 + a.seed * 9; for (const [i, m] of [[UAL, 1.5], [UAR, 1.5], [LAL, 1], [LAR, 1], [THL, 0.9], [THR, 0.9], [CAL, 0.8], [CAR_, 0.8], [SPI, 0.35], [NEC, 0.4]] as const) S(i, Math.sin(t + i * 2.3) * m * 0.8 + (i === CAL || i === CAR_ ? 0.6 : 0), 0, Math.cos(t * 0.8 + i) * m * 0.5); }
+      else if (a.state === "down" || a.state === "turn") { S(UAL, h(1) * -1.6, 0, 0.3 + h(2) * 1.1); S(UAR, h(3) * -1.6, 0, -0.3 - h(4) * 1.1); S(LAL, -h(5) * 1.2); S(LAR, -h(6) * 1.2); S(THL, -h(7) * 0.7, 0, h(8) * 0.35); S(THR, -h(9) * 0.7, 0, -h(10) * 0.35); S(CAL, h(7) * 1.1); S(CAR_, h(9) * 1.1); S(HEA, 0, (h(11) - 0.5) * 1.4); if (a.state === "turn" && a.t > 3) { const q = Math.sin(a.t * 26) * 0.15; S(CHE, q, q); S(NEC, -q * 2, q); } }
+      else if (a.state === "caught") { const q = time * 11 + a.seed * 9; S(SPI, -0.25 + Math.sin(q) * 0.14, Math.sin(q * 0.7) * 0.3); S(CHE, -0.15); S(HEA, -0.5, Math.sin(q * 0.6) * 0.5); S(UAL, -1.9 + Math.sin(q) * 0.5, 0, 0.5); S(UAR, -1.7 + Math.cos(q) * 0.6, 0, -0.5); S(LAL, -0.9 + Math.sin(q * 1.3) * 0.5); S(LAR, -0.9 + Math.cos(q * 1.2) * 0.5); S(THL, -0.3); S(CAL, 0.5); S(THR, 0.2); S(CAR_, 0.5); hipY = -0.07; }
+      else if (a.crawl && a.zombie) { lean = 1.42; hipY = -0.72; S(UAL, -2.5 + s * 0.6, 0, 0.3); S(UAR, -2.5 - s * 0.6, 0, -0.3); S(LAL, -0.7 - s * 0.5); S(LAR, -0.7 + s * 0.5); S(NEC, -0.6); S(HEA, -0.45, Math.sin(time + a.seed * 9) * 0.3); S(THL, 0.1 + s * 0.15, 0, 0.15); S(THR, 0.1 - s * 0.15, 0, -0.15); S(CAL, 0.2); S(CAR_, 0.2); }
+      else if (a.zombie) {
+        const att = a.state === "attack" ? 1 : 0, ch = a.state === "chase" ? 1 : 0, lim = 0.35 + h(1) * 0.65, tw = Math.sin(time * (1.5 + h(2) * 2) + h(3) * 9), jr = texNoise(time * 2.2 + a.seed * 40) * 0.5, amp = run ? 0.95 : 0.42, up = -(0.35 + ch * 0.95 + att * 1.15) - h(4) * 0.25;
+        S(THL, -s * amp - 0.12); S(CAL, 0.18 + Math.max(0, c) * (run ? 1.5 : 0.75)); S(THR, s * amp * lim - 0.05, -0.25 * (1 - lim)); S(CAR_, 0.12 + Math.max(0, -c) * (run ? 1.5 : 0.75) * lim); S(FOL, s * 0.2); S(FOR, -s * 0.2, -0.3 * (1 - lim));
+        S(PEL, 0, s * 0.12, (1 - lim) * 0.12 * c); S(SPI, 0.16 + h(5) * 0.22 + ch * 0.12, -s * 0.12, tw * 0.07); S(CHE, 0.14 + h(6) * 0.15, tw * 0.1 + att * Math.sin(time * 9 + h(1) * 9) * 0.25, (h(7) - 0.5) * 0.25); S(NEC, -0.12, jr * 0.3, (h(8) - 0.5) * 0.7 + jr * 0.2); S(HEA, -0.18 - ch * 0.12, jr * 0.6, (h(9) - 0.5) * 0.35);
+        const f = Math.sin(time * 10 + h(1) * 9) * 0.45 * att, g = Math.cos(time * 9 + h(2) * 9) * 0.45 * att; S(UAL, up + s * 0.12 + f + tw * 0.08, 0.1, 0.08); S(UAR, up * (0.55 + h(10) * 0.5) - s * 0.12 + g, -0.1, -0.08); S(LAL, -0.35 - h(11) * 0.5 - f); S(LAR, -0.3 - h(12) * 0.7 - g); S(HAL, 0.5 + jr * 0.4); S(HAR, 0.6 - jr * 0.3); hipY = -0.03 - Math.abs(s) * (run ? 0.06 : 0.025); rollZ = tw * 0.04;
+      } else if (run) {
+        S(THL, -s * 1.0 - 0.22); S(THR, s * 1.0 - 0.22); S(CAL, 0.3 + Math.max(0, c) * 1.65); S(CAR_, 0.3 + Math.max(0, -c) * 1.65); S(FOL, 0.1 - s * 0.35); S(FOR, 0.1 + s * 0.35); S(PEL, 0, s * 0.16); S(SPI, 0.12, -s * 0.2); S(CHE, 0.1, -s * 0.18); S(HEA, -0.12, Math.sin(time * 1.7 + a.seed * 9) * 0.5);
+        S(UAL, s * 1.05, 0, 0.1); S(UAR, -s * 1.05, 0, -0.1); S(LAL, -1.45 + s * 0.3); S(LAR, -1.45 - s * 0.3); lean = 0.12; hipY = -0.05 + Math.abs(c) * 0.07;
+      } else { S(THL, -s * 0.46); S(THR, s * 0.46); S(CAL, 0.08 + Math.max(0, c) * 0.8); S(CAR_, 0.08 + Math.max(0, -c) * 0.8); S(FOL, -s * 0.15); S(FOR, s * 0.15); S(PEL, 0, s * 0.08); S(CHE, 0.03, -s * 0.12); S(HEA, 0.02, Math.sin(time * 0.9 + a.seed * 9) * 0.45); S(UAL, s * 0.45); S(UAR, -s * 0.45); S(LAL, -0.25 - Math.max(0, -s) * 0.3); S(LAR, -0.25 - Math.max(0, s) * 0.3); hipY = -0.015 - Math.abs(s) * 0.025; }
+      // root: heading, whole-body tilt, position
+      const pv = J[PEL]!, flying = a.state === "fly" || a.state === "down" || a.state === "turn", root = this.l, sc = a.scale;
+      if (flying) { rot(this.tmp, a.rx, a.yaw + a.ry, a.rz, [0, 0, 0]); const down = a.state === "fly" ? 0.9 : Math.abs(Math.cos(a.rx)) * pv[1]! + Math.abs(Math.sin(a.rx)) * 0.13; const m = this.tmp; for (let q = 0; q < 3; q++) { root[q * 4] = m[q * 4]! * sc; root[q * 4 + 1] = m[q * 4 + 1]! * sc; root[q * 4 + 2] = m[q * 4 + 2]! * sc; root[q * 4 + 3] = -(m[q * 4 + 1]! * pv[1]!) * sc + [a.x, a.y + down, a.z][q]!; } }
+      else { rot(this.tmp, lean, a.yaw, rollZ, [0, 0, 0]); const m = this.tmp, py = lean > 1 ? pv[1]! : 0; for (let q = 0; q < 3; q++) { root[q * 4] = m[q * 4]! * sc; root[q * 4 + 1] = m[q * 4 + 1]! * sc; root[q * 4 + 2] = m[q * 4 + 2]! * sc; root[q * 4 + 3] = -(m[q * 4 + 1]! * py) * sc + [a.x, a.y + (py + hipY) * sc, a.z][q]!; } }
+      const rowO = (b * MAX + k) * TEX * 4, L = L0;
+      for (let i = 0; i < NB; i++) {
+        rot(L, e[i * 3]!, e[i * 3 + 1]!, e[i * 3 + 2]!, J[i]!); const P = i ? W[PARENT[i]!]! : root;
+        if (i === UAL || i === UAR) { const sg = i === UAL ? 1 : -1; rot(F0, 0, 0, sg * fx, J[i]!); mul(T0, L, F0); mul(W[i]!, P, T0); }
+        else if (i === LAL || i === LAR || i === HAL || i === HAR) { const sg = i === LAL || i === HAL ? 1 : -1, z = [0, 0, 0]; rot(F0, 0, 0, sg * fx, z); rot(F1, 0, 0, -sg * fx, z); rot(L, e[i * 3]!, e[i * 3 + 1]!, e[i * 3 + 2]!, z); mul(T0, L, F0); mul(T1, F1, T0); const p = J[i]!; for (let q = 0; q < 3; q++) T1[q * 4 + 3] = p[q]! - (T1[q * 4]! * p[0]! + T1[q * 4 + 1]! * p[1]! + T1[q * 4 + 2]! * p[2]!); mul(W[i]!, P, T1); }
+        else mul(W[i]!, P, L);
+        this.data.set(W[i]!, rowO + i * 12);
+      }
+      this.data.set(a.pal, rowO + NB * 12);
+    }
+    this.meshes.forEach((m, i) => { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = cnt[i]!; m.visible = cnt[i]! > 0; }); this.tex.needsUpdate = true;
+  }
+}
+const E0 = new Float32Array(NB * 3), L0 = mat(), F0 = mat(), F1 = mat(), T0 = mat(), T1 = mat();
+const texNoise = (t: number) => Math.sin(t * 1.7) * Math.sin(t * 2.9 + 1) + Math.sin(t * 7.1) * 0.3 * (Math.sin(t * 0.6) > 0.5 ? 1 : 0);
+void CURB; void SW;
