@@ -43,6 +43,9 @@
 
 #include <string>
 
+// The MinGW headers have no __uuidof() for this interface.
+static const GUID IID_COMMAND_QUEUE = { 0x0ec870a6, 0x5d7e, 0x4c22, { 0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed } };
+
 using Microsoft::WRL::ComPtr;
 
 namespace {
@@ -1200,7 +1203,7 @@ public:
 			return nullptr;
 		}
 		ID3D12CommandQueue *queue = nullptr;
-		if (FAILED(sl.proxy_device->CreateCommandQueue((const D3D12_COMMAND_QUEUE_DESC *)p_desc, IID_PPV_ARGS(&queue)))) {
+		if (FAILED(sl.proxy_device->CreateCommandQueue((const D3D12_COMMAND_QUEUE_DESC *)p_desc, IID_COMMAND_QUEUE, (void **)&queue))) {
 			return nullptr;
 		}
 		return queue;

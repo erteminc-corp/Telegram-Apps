@@ -1,0 +1,27 @@
+shader_type spatial;
+render_mode blend_premul_alpha, depth_draw_never, cull_disabled, ambient_light_disabled, shadows_disabled;
+// Steam, smoke, sparks and drops of blood. INSTANCE_CUSTOM = rotation, opacity, kind, seed.
+#include "common.gdshaderinc"
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+global uniform float g_flash;
+varying flat vec4 k;
+void vertex() {
+	k = INSTANCE_CUSTOM; float c = cos(k.x), s = sin(k.x), size = length(MODEL_MATRIX[0].xyz);
+	vec2 q = mat2(vec2(c, s), vec2(-s, c)) * VERTEX.xy * size;
+	vec4 p = VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz, 1.); p.xy += q;
+	POSITION = PROJECTION_MATRIX * p; VERTEX = p.xyz; NORMAL = vec3(0., 0., 1.);
+	MODELVIEW_MATRIX = mat4(1.);
+}
+void fragment() {
+	vec2 v = UV * 2. - 1.; float r = length(v); if (r > 1.) discard;
+	float d = textureLod(depth_tex, SCREEN_UV, 0.).r; vec4 e = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2. - 1., d, 1.); float gap = VERTEX.z - e.z / e.w;
+	if (k.z > 1.5) {
+		if (k.z < 2.5) { ALBEDO = vec3(0.); EMISSION = vec3(9., 3.6, .8) * k.y * (1. - r); ALPHA = 0.; PREMUL_ALPHA_FACTOR = 0.; }
+		else { float a = k.y * smoothstep(1., .5, r + .3 * texture(noise_tex, v * .2 + k.w).r); ALBEDO = vec3(.10, .004, .004); ALPHA = a; ROUGHNESS = .3; }
+	} else {
+		float n = texture(noise_tex, v * .16 + k.w).r * .6 + texture(noise_tex, v * .42 + k.w * 3.).g * .4;
+		float a = k.y * smoothstep(1., .15, r + (.5 - n) * .9) * smoothstep(.18, .75, n) * clamp(gap * 1.4, 0., 1.) * smoothstep(.3, 1.8, -VERTEX.z);
+		ALBEDO = mix(vec3(.66, .70, .76), vec3(.06, .06, .065), k.z); EMISSION = ALBEDO * (vec3(.030, .036, .050) + vec3(.30, .34, .45) * g_flash) * a; ALPHA = a;
+	}
+}
+void light() { DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * (LIGHT_IS_DIRECTIONAL ? .12 : .20); }

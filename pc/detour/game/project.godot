@@ -53,3 +53,22 @@ scaling_3d/mode=0
 frame_generation=""
 nvidia_application_id=0
 nvidia_project_id="4b8c1f0e-6a57-4d0b-9c3e-2f7d51a8e6c4"
+
+[shader_globals]
+
+g_rain={
+"type": "float",
+"value": 0.5
+}
+g_wet={
+"type": "float",
+"value": 0.7
+}
+g_flash={
+"type": "float",
+"value": 0.0
+}
+g_wind={
+"type": "vec2",
+"value": Vector2(1, 0.3)
+}
