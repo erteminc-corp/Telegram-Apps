@@ -82,15 +82,17 @@ export function rayWall(x: number, z: number, dx: number, dz: number, max: numbe
 type V3 = [number, number, number]; type Col = [number, number, number];
 class Geo {
   p: number[] = []; n: number[] = []; u: number[] = []; c: number[] = []; x: number[] = [];
+  /** tag goes to the colour's alpha byte; geometries that share a parent end up in one draw call. */
+  constructor(private tag = 255, parent?: Geo) { if (parent) { this.p = parent.p; this.n = parent.n; this.u = parent.u; this.c = parent.c; this.x = parent.x; } }
   quad(a: V3, b: V3, c: V3, d: V3, n: V3, uv: [number, number, number, number], col: Col, col2: Col = col) {
     const o = this.p.length / 3; this.p.push(...a, ...b, ...c, ...d);
-    for (let k = 0; k < 4; k++) { this.n.push(n[0] * 127, n[1] * 127, n[2] * 127, 0); const q = k < 2 ? col : col2; this.c.push(q[0] * 255, q[1] * 255, q[2] * 255); }
+    for (let k = 0; k < 4; k++) { this.n.push(n[0] * 127, n[1] * 127, n[2] * 127, 0); const q = k < 2 ? col : col2; this.c.push(q[0] * 255, q[1] * 255, q[2] * 255, this.tag); }
     this.u.push(uv[0], uv[1], uv[2], uv[1], uv[2], uv[3], uv[0], uv[3]); this.x.push(o, o + 1, o + 2, o, o + 2, o + 3);
   }
   get empty() { return !this.x.length; }
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.p), 3)); g.setAttribute("normal", new THREE.BufferAttribute(new Int8Array(this.n), 4, true)); g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(this.u), 2)); g.setAttribute("color", new THREE.BufferAttribute(new Uint8Array(new Uint8ClampedArray(this.c).buffer), 3, true)); g.setIndex(this.x);
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.p), 3)); g.setAttribute("normal", new THREE.BufferAttribute(new Int8Array(this.n), 4, true)); g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(this.u), 2)); g.setAttribute("color", new THREE.BufferAttribute(new Uint8Array(new Uint8ClampedArray(this.c).buffer), 4, true)); g.setIndex(this.x);
     g.computeBoundingSphere(); return g;
   }
 }
@@ -127,13 +129,13 @@ class Frame {
   }
 }
 
-export interface CityMaterials { brick: THREE.Material; plaster: THREE.Material; concrete: THREE.Material; detail: THREE.Material; fine: THREE.Material; metal: THREE.Material; glass: THREE.Material; sign: THREE.Material; paving: THREE.Material; paint: THREE.Material; shadow: THREE.Material }
+export interface CityMaterials { wall: THREE.Material; near: THREE.Material; detail: THREE.Material; glass: THREE.Material; sign: THREE.Material; paving: THREE.Material; paint: THREE.Material; shadow: THREE.Material }
 const BRICK: Col[] = [[0.56, 0.27, 0.2], [0.48, 0.3, 0.22], [0.62, 0.42, 0.3], [0.38, 0.24, 0.2], [0.6, 0.52, 0.42]];
 const PLASTER: Col[] = [[0.72, 0.62, 0.45], [0.52, 0.58, 0.55], [0.7, 0.68, 0.62], [0.62, 0.46, 0.38], [0.46, 0.5, 0.58], [0.66, 0.56, 0.52]];
 const CONC: Col[] = [[0.55, 0.55, 0.53], [0.46, 0.47, 0.48], [0.6, 0.57, 0.52]];
 const mul = (c: Col, k: number): Col => [c[0] * k, c[1] * k, c[2] * k];
 
-type G = Record<keyof CityMaterials, Geo>;
+type G = Record<"brick" | "plaster" | "concrete" | "metal" | "fine" | "detail" | "glass" | "sign" | "paving" | "paint" | "shadow", Geo>;
 
 function windowAt(g: G, wall: Geo, f: Frame, u0: number, u1: number, y0: number, y1: number, tint: (y: number) => Col, trim: Col, r: Rng, arch: number, lit: number) {
   const D = 0.2, a = tint(y0), b = tint(y1), ra = mul(a, 0.7), k = 1 / 2.4;
@@ -244,7 +246,8 @@ const flat = (g: Geo, x0: number, x1: number, z0: number, z1: number, y: number,
 /** Generator: yields between small pieces so that a block is built over several frames. */
 export function* buildChunk(i: number, j: number, mats: CityMaterials): Generator<void, Chunk> {
   const r = rng(Math.floor(hash(i, j, 7, SEED) * 4294967295)), b = blockRect(i, j), em: Emitter[] = [], lamps: Lamp[] = [], spawns: Spawn[] = [], cars: Spawn[] = [];
-  const g = {} as G; for (const k of ["brick", "plaster", "concrete", "detail", "fine", "metal", "glass", "sign", "paving", "paint", "shadow"] as const) g[k] = new Geo();
+  const g = {} as G; for (const k of ["detail", "glass", "sign", "paving", "paint", "shadow"] as const) g[k] = new Geo(); g.brick = new Geo(0); g.plaster = new Geo(1, g.brick); g.concrete = new Geo(2, g.brick); g.metal = new Geo(0); g.fine = new Geo(255, g.metal);
+  const layers = { wall: g.brick, near: g.metal, detail: g.detail, glass: g.glass, sign: g.sign, paving: g.paving, paint: g.paint, shadow: g.shadow };
   // --- lots
   const lots: Rect[] = [], split = (q: Rect) => {
     const w = q.x1 - q.x0, d = q.z1 - q.z0, m = Math.max(w, d);
@@ -310,8 +313,8 @@ export function* buildChunk(i: number, j: number, mats: CityMaterials): Generato
   if (r() < 0.5) cars.push({ x: r() < 0.5 ? o.x0 - 0.35 : xc - hx + 0.35, z: alongZ(0.25 + r() * 0.5), type: "car", yaw: (r() < 0.5 ? 0 : Math.PI) + (r() - 0.5) * 0.25, seed: r() });
   void x1; void z1;
   const group = new THREE.Group(), geos: THREE.BufferGeometry[] = [];
-  for (const k of Object.keys(g) as (keyof CityMaterials)[]) {
-    if (g[k].empty) continue; yield; const geo = g[k].build(), m = new THREE.Mesh(geo, mats[k]); geos.push(geo); m.matrixAutoUpdate = false; m.name = k;
+  for (const k of Object.keys(layers) as (keyof CityMaterials)[]) {
+    if (layers[k].empty) continue; yield; const geo = layers[k].build(), m = new THREE.Mesh(geo, mats[k]); geos.push(geo); m.matrixAutoUpdate = false; m.name = k;
     if (k === "shadow") { m.castShadow = true; shadowOnly(m); } else m.receiveShadow = k !== "sign"; if (k === "paint") m.renderOrder = 1;
     group.add(m);
   }
@@ -322,8 +325,14 @@ export function* buildChunk(i: number, j: number, mats: CityMaterials): Generato
 export const VIEW = { x: 0, z: 0, fx: 0, fz: 1, t: 3, far: 70, lod: 16 };
 export function seen(x: number, z: number, m = 4): boolean { const dx = x - VIEW.x, dz = z - VIEW.z, l = dx * VIEW.fx + dz * VIEW.fz; return l > -m && l < VIEW.far && Math.abs(dx * VIEW.fz - dz * VIEW.fx) < Math.max(0, l) * VIEW.t + m; }
 
+/** On lighter levels the sky's shadow map holds buildings only and is redrawn once in a while; moving things get soft blobs instead. */
+export const SUN = { dynamic: true };
+type ShadowHook = (r: unknown, o: unknown, c: unknown, sc: THREE.Camera) => void;
+const casts = (sc: THREE.Camera) => SUN.dynamic || !(sc as THREE.OrthographicCamera).isOrthographicCamera;
+/** A visible moving mesh that also casts shadows. */
+export function mover(m: THREE.Mesh) { m.onBeforeShadow = ((_r, _o, _c, sc) => { m.geometry.drawRange.count = casts(sc) ? Infinity : 0; }) as ShadowHook as never; m.onBeforeRender = () => { m.geometry.drawRange.count = Infinity; }; }
 /** Draws a mesh into shadow maps only, never into the picture. */
-export function shadowOnly(m: THREE.Mesh) { m.onBeforeRender = () => { m.geometry.drawRange.count = 0; }; m.onBeforeShadow = () => { m.geometry.drawRange.count = Infinity; }; }
+export function shadowOnly(m: THREE.Mesh, moving = false) { m.onBeforeRender = () => { m.geometry.drawRange.count = 0; }; m.onBeforeShadow = ((_r, _o, _c, sc) => { m.geometry.drawRange.count = !moving || casts(sc) ? Infinity : 0; }) as ShadowHook as never; }
 
 /** Keeps the blocks around a point alive. */
 export class City {

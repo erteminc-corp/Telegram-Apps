@@ -14,9 +14,23 @@ vec3 litAt(vec3 p){ vec3 c=uAmb+vec3(.30,.34,.45)*uFlash; for(int i=0;i<LN;i++){
   vec3 h=p-uHeadPos; float l=length(h); float k=smoothstep(.80,.97,dot(h/max(l,.01),uHeadDir)); c+=vec3(1.,.9,.75)*uHead*k*2.6/(1.+l*l*.03); return c; }`;
 const SOFT = /* glsl */ `uniform sampler2D tDepth; uniform vec2 uRes; uniform mat4 uIP; float softFade(float vz,float k){ vec2 q=gl_FragCoord.xy/uRes; vec4 s=uIP*vec4(vec3(q,texture2D(tDepth,q).x)*2.-1.,1.); return clamp((-s.z/s.w-vz)*k,0.,1.); }`;
 
+const BM = new THREE.Matrix4(), BQ = new THREE.Quaternion(), BP = new THREE.Vector3(), BS = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+/** Soft contact shadows in a single draw call. */
+export class Blobs extends THREE.InstancedMesh {
+  private k = new THREE.InstancedBufferAttribute(new Float32Array(96), 1);
+  constructor() {
+    super(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, vertexShader: "attribute float aK; varying vec2 v; varying float k; void main(){ v=uv*2.-1.; k=aK; gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.); }", fragmentShader: "varying vec2 v; varying float k; void main(){ float r=1.-min(1.,length(v)); gl_FragColor=vec4(0.,0.,0.,k*r*r*(3.-2.*r)); }" }), 96);
+    this.geometry.setAttribute("aK", this.k); this.frustumCulled = false; this.renderOrder = 2; this.count = 0;
+  }
+  begin() { this.count = 0; }
+  put = (x: number, z: number, yaw: number, w: number, l: number, k: number) => { if (this.count >= 96) return; BM.compose(BP.set(x, groundY(x, z) + 0.02, z), BQ.setFromAxisAngle(UP, yaw), BS.set(w, 1, l)); this.k.array[this.count] = k; this.setMatrixAt(this.count++, BM); };
+  end() { this.instanceMatrix.clearUpdateRanges(); this.instanceMatrix.addUpdateRange(0, this.count * 16); this.instanceMatrix.needsUpdate = true; this.k.needsUpdate = true; }
+}
+
 export class Effects {
   private ps: P[] = []; private g = new THREE.InstancedBufferGeometry(); private a: THREE.InstancedBufferAttribute; private b: THREE.InstancedBufferAttribute; private acc = new Map<Emitter, number>(); private rain: THREE.Mesh; private splash: THREE.Mesh; private rg: THREE.InstancedBufferGeometry; private sg: THREE.InstancedBufferGeometry; private mats: THREE.ShaderMaterial[] = []; private decal: THREE.InstancedMesh; private dn = 0;
-  rainLevel = 0.5; private target = 0.5; private tRain = 12; private tBolt = 9; private seq: number[] = [];
+  /** auto: showers come and go; dry: none; storm: always heavy. */
+  weather: "auto" | "dry" | "storm" = "auto"; rainLevel = 0.5; private target = 0.5; private tRain = 12; private tBolt = 9; private seq: number[] = [];
   onThunder: (delay: number, near: number) => void = () => {};
   constructor(pipe: Pipeline, scene: THREE.Scene) {
     const common = () => ({ ...U, tDepth: pipe.depth, uRes: pipe.res, uIP: pipe.invProj, uSize: { value: 1 } });
@@ -56,7 +70,7 @@ export class Effects {
   strike() { this.tBolt = 0; }
   update(dt: number, cam: THREE.Vector3, chunks: Iterable<Chunk>, wind: THREE.Vector2, light: number) {
     // weather
-    this.tRain -= dt; if (this.tRain < 0) { this.tRain = 14 + Math.random() * 22; this.target = Math.random() < 0.35 ? 0.8 + Math.random() * 0.2 : 0.15 + Math.random() * 0.4; } this.rainLevel = damp(this.rainLevel, this.target, 0.22, dt); U.uRain.value = this.rainLevel;
+    this.tRain -= dt; if (this.tRain < 0) { this.tRain = 14 + Math.random() * 22; this.target = Math.random() < 0.35 ? 0.8 + Math.random() * 0.2 : 0.15 + Math.random() * 0.4; } { const w = this.weather, to = w === "dry" ? 0 : w === "storm" ? 0.95 : this.target; this.rainLevel = damp(this.rainLevel, to, w === "auto" ? 0.22 : 1.5, dt); if (this.rainLevel < 0.02 && w === "dry") this.rainLevel = 0; this.rain.visible = this.splash.visible = this.rainLevel > 0.02; } U.uRain.value = this.rainLevel;
     this.tBolt -= dt; if (this.tBolt < 0) { this.tBolt = 9 + Math.random() * 22 - this.rainLevel * 5; const near = Math.random(), a = Math.random() * 6.28; BOLT.dir.value.set(Math.sin(a), 0.3, Math.cos(a)).normalize(); BOLT.seed.value = Math.random() * 9; this.seq = near > 0.4 ? [1, 0.15, 0.8, 0.3, 0.55, 0.1] : [0.5, 0.1, 0.35]; this.seq = this.seq.map((v) => v * (0.5 + near * 0.6)); this.onThunder(0.3 + (1 - near) * 2.6, near); BOLT.on.value = near > 0.3 ? 1 : 0; }
     if (this.seq.length) { U.uFlash.value = damp(U.uFlash.value, this.seq[0]!, 45, dt); if (Math.random() < dt * 17) this.seq.shift(); } else { U.uFlash.value *= Math.exp(-6 * dt); BOLT.on.value *= Math.exp(-14 * dt); }
     // emitters close to the camera breathe
@@ -71,6 +85,6 @@ export class Effects {
     // back to front so that dark and light smoke mix properly
     const key = (p: P) => (p.x - cam.x) ** 2 + (p.y - cam.y) ** 2 + (p.z - cam.z) ** 2; const list = this.ps.map((p) => [key(p), p] as const).sort((a, b) => b[0] - a[0]);
     for (const [, p] of list) { const t = p.age / p.life, i = n++ * 4, sm = p.kind < 2; A[i] = p.x; A[i + 1] = p.y; A[i + 2] = p.z; A[i + 3] = lerp(p.s0, p.s1, Math.sqrt(t)); B[i] = p.rot + (sm ? t * 0.8 : 0); B[i + 1] = p.a * (sm ? clamp(t * 6, 0, 1) * (1 - t) ** 1.3 : 1 - t * t); B[i + 2] = p.kind; B[i + 3] = p.rot * 3; }
-    this.g.instanceCount = n; this.a.needsUpdate = this.b.needsUpdate = true;
+    this.g.instanceCount = n; for (const q of [this.a, this.b]) { q.clearUpdateRanges(); q.addUpdateRange(0, n * 4); } this.a.needsUpdate = this.b.needsUpdate = true;
   }
 }

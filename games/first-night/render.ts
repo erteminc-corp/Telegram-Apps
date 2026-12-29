@@ -6,9 +6,9 @@ import { BOLT, PUDDLE, SKY, U } from "./materials";
 export interface Quality { name: Tier; scale: number; msaa: number; gi: number; gs: number; ssr: number; ss: number; lights: number; shadow: number; rain: number; crowd: number; bloom: number; far: number; lod: number; leaves: number; parts: number }
 export type Tier = "min" | "low" | "medium" | "high" | "ultra";
 export const QUALITY: Record<Tier, Quality> = {
-  min: { name: "min", scale: 0.7, msaa: 0, gi: 0, gs: 3, ssr: 0, ss: 3, lights: 2, shadow: 256, rain: 220, crowd: 14, bloom: 3, far: 48, lod: 5, leaves: 60, parts: 45 },
-  low: { name: "low", scale: 0.85, msaa: 0, gi: 0, gs: 3, ssr: 9, ss: 3, lights: 3, shadow: 512, rain: 450, crowd: 18, bloom: 4, far: 58, lod: 9, leaves: 140, parts: 80 },
-  medium: { name: "medium", scale: 1.1, msaa: 0, gi: 5, gs: 2.75, ssr: 12, ss: 2.25, lights: 4, shadow: 1024, rain: 800, crowd: 26, bloom: 4, far: 66, lod: 13, leaves: 240, parts: 130 },
+  min: { name: "min", scale: 0.7, msaa: 0, gi: 0, gs: 3, ssr: 0, ss: 3, lights: 2, shadow: 0, rain: 200, crowd: 12, bloom: 3, far: 46, lod: 5, leaves: 60, parts: 45 },
+  low: { name: "low", scale: 0.85, msaa: 0, gi: 0, gs: 3, ssr: 9, ss: 3, lights: 3, shadow: 512, rain: 450, crowd: 18, bloom: 3, far: 58, lod: 9, leaves: 140, parts: 80 },
+  medium: { name: "medium", scale: 1.1, msaa: 0, gi: 5, gs: 2.75, ssr: 12, ss: 2.25, lights: 4, shadow: 1024, rain: 800, crowd: 26, bloom: 3, far: 66, lod: 13, leaves: 240, parts: 130 },
   high: { name: "high", scale: 1.6, msaa: 4, gi: 10, gs: 2, ssr: 26, ss: 1.6, lights: 6, shadow: 2048, rain: 1600, crowd: 38, bloom: 5, far: 82, lod: 22, leaves: 420, parts: 300 },
   ultra: { name: "ultra", scale: 2.4, msaa: 4, gi: 16, gs: 2, ssr: 34, ss: 1.3, lights: 6, shadow: 2048, rain: 2400, crowd: 48, bloom: 5, far: 100, lod: 34, leaves: 420, parts: 420 },
 };

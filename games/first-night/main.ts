@@ -1,10 +1,14 @@
 import * as THREE from "three";
-import { haptic, storage, tg } from "../../shared/telegram";
+import { haptic as raw, insideTelegram, tg } from "../../shared/telegram";
 import { loadModels } from "./assets";
 import { Car, type Input } from "./car";
-import { City, VIEW, collide, dist, rayWall, setSeed, xStreet, zStreet } from "./city";
+import { conf, load, loadLevel, save, saveLevel } from "./conf";
+import { Controls } from "./controls";
+import { City, SUN, VIEW, collide, dist, rayWall, seen, setSeed, xStreet, zStreet } from "./city";
 import { Crowd, type Agent } from "./crowd";
-import { Effects } from "./fx";
+import { Blobs, Effects } from "./fx";
+import { lang, setLang, t, type Key } from "./i18n";
+import { Settings } from "./menu";
 import { cityMaterials, skylineMaterial, U } from "./materials";
 import { Props } from "./props";
 import { Pipeline, QUALITY, type Quality, type Tier } from "./render";
@@ -13,15 +17,12 @@ import { beam } from "./textures";
 import { angDiff, clamp, damp, lerp } from "./util";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-type Q = "auto" | Tier;
-// overrides: empty string means "as the level says"
-const conf = { res: "", shadow: "", refl: "", ao: "", aa: "", view: "", crowd: "", fpsCap: "60", music: 70, sfx: 90, amb: 80, q: "auto" as Q, film: true, auto: false, best: 0, fps: false, level: -1 };
-const KEY = "first_night_v1"; const save = async () => { try { await storage.set(KEY, JSON.stringify(conf)); } catch { /* storage may be blocked */ } };
+const haptic = { impact: (k: "light" | "medium" | "heavy") => { if (conf.vib) raw.impact(k); }, notify: (k: "error") => { if (conf.vib) raw.notify(k); } };
 type Mode = "menu" | "drive" | "pause" | "over";
 let mode: Mode = "menu";
 
 // ---------- Telegram shell ----------
-type Full = { requestFullscreen?(): void; disableVerticalSwipes?(): void; enableClosingConfirmation?(): void; disableClosingConfirmation?(): void; setHeaderColor?(c: string): void; setBackgroundColor?(c: string): void; isVersionAtLeast(v: string): boolean; platform: string };
+type Full = { requestFullscreen?(): void; disableVerticalSwipes?(): void; enableClosingConfirmation?(): void; disableClosingConfirmation?(): void; setHeaderColor?(c: string): void; setBackgroundColor?(c: string): void; isVersionAtLeast(v: string): boolean; platform: string; initData: string; BackButton?: { show(): void; hide(): void; onClick(f: () => void): void } };
 const app = tg() as (ReturnType<typeof tg> & Full) | undefined;
 if (app) { app.ready(); app.expand(); const at = (v: string, f: () => void) => { try { if (app.isVersionAtLeast(v)) f(); } catch { /* unsupported client */ } }; at("6.1", () => { app.setHeaderColor?.("#07090d"); app.setBackgroundColor?.("#07090d"); }); at("7.7", () => app.disableVerticalSwipes?.()); at("8.0", () => { if (/ios|android/.test(app.platform)) app.requestFullscreen?.(); }); }
 const guard = (on: boolean) => { try { if (app?.isVersionAtLeast("6.2")) on ? app.enableClosingConfirmation?.() : app.disableClosingConfirmation?.(); } catch { /* */ } };
@@ -29,13 +30,23 @@ const guard = (on: boolean) => { try { if (app?.isVersionAtLeast("6.2")) on ? ap
 const canvas = $<HTMLCanvasElement>("view"), sound = new Sound(); sound.preload();
 document.addEventListener("gesturestart", (e) => e.preventDefault()); document.addEventListener("contextmenu", (e) => e.preventDefault());
 
+const volume = (v: number) => (v / 100) ** 1.5 * 1.15;
+/** Where automatic graphics starts on a phone it has not measured yet, by what the browser tells about the hardware. */
+function guess(gl: WebGLRenderingContext | WebGL2RenderingContext): number {
+  const ua = navigator.userAgent, cls = /Telegram-Android[^)]*;\s*(LOW|AVERAGE|HIGH)\s*\)/.exec(ua)?.[1], x = gl.getExtension("WEBGL_debug_renderer_info"), gpu = String(x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : ""), mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8, cores = navigator.hardwareConcurrency || 4;
+  if (/iPhone|iPad|Macintosh/.test(ua)) return 3; let l = 4; const ad = /Adreno[^0-9]*(\d)(\d\d)/.exec(gpu), mali = /Mali-G(\d+)/.exec(gpu);
+  if (ad) l = +ad[1]! >= 8 ? 2 : +ad[1]! === 7 ? (+ad[2]! >= 30 ? 2 : 4) : +ad[1]! === 6 ? (+ad[2]! >= 50 ? 3 : 5) : 6; else if (mali) { const n = +mali[1]!; l = n >= 700 ? 3 : n >= 600 ? 5 : n >= 77 && n < 100 ? 3 : n >= 71 && n < 77 ? 4 : 6; } else if (/PowerVR|Mali-[T4]|Adreno/.test(gpu)) l = 6; else if (/Xclipse|Immortalis/.test(gpu)) l = 2;
+  if (cls === "LOW") l = Math.max(l, 6); if (cls === "AVERAGE") l = Math.max(l, 4); if (mem <= 3 || cores <= 4) l = Math.max(l, 6); return l;
+}
+
 async function boot() {
-  try { const s = await storage.get(KEY); if (s) Object.assign(conf, JSON.parse(s)); } catch { /* first run */ }
-  await Promise.race([Promise.all([document.fonts.load("600 74px Oswald", "АПТЕКА"), document.fonts.load("400 17px Oswald", "Їдь")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
+  await load(); setLang(conf.lang); for (const k of ["music", "sfx", "amb"] as const) sound.set(k, volume(conf[k]));
+  if (!canvas.getContext("webgl2", { antialias: false, powerPreference: "high-performance", stencil: false, depth: false, alpha: true })) throw new Error("no WebGL2");
+  await Promise.race([Promise.all([document.fonts.load("600 74px Oswald", "АПТЕКА"), document.fonts.load("600 60px Oswald", "ОБ’ЇЗД Detour"), document.fonts.load("400 17px Oswald", "Їдь Drive")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   const models = await loadModels();
   const mobile = matchMedia("(pointer: coarse)").matches; const tier = (): Tier => (conf.q === "auto" ? autoTier : conf.q); // automatic quality walks along this ladder and remembers where it stopped
-  const LADDER = [["high", 1], ["high", 0.8], ["medium", 1], ["medium", 0.82], ["low", 1], ["low", 0.82], ["min", 1], ["min", 0.75]] as const; let level = conf.level >= 0 && conf.level < LADDER.length ? conf.level : mobile ? 2 : 0, autoTier: Tier = LADDER[level]![0], dyn = conf.q === "auto" ? LADDER[level]![1] as number : 1;
-  const r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", stencil: false, depth: false }); r.toneMapping = THREE.NoToneMapping; r.outputColorSpace = THREE.LinearSRGBColorSpace; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.info.autoReset = true;
+  const LADDER = [["high", 1], ["high", 0.8], ["medium", 1], ["medium", 0.82], ["low", 1], ["low", 0.82], ["min", 1], ["min", 0.75]] as const; const kept = loadLevel(); let level = kept >= 0 && kept < LADDER.length ? kept : mobile ? guess(canvas.getContext("webgl2")!) : 0, autoTier: Tier = LADDER[level]![0], dyn = conf.q === "auto" ? LADDER[level]![1] as number : 1;
+  const r = new THREE.WebGLRenderer({ canvas, context: canvas.getContext("webgl2") as WebGL2RenderingContext, antialias: false, powerPreference: "high-performance", stencil: false, depth: false }); r.toneMapping = THREE.NoToneMapping; r.outputColorSpace = THREE.LinearSRGBColorSpace; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.info.autoReset = true;
   let qKey = "", qNow: Quality = QUALITY[tier()];
   /** The level with the player's own choices on top; the same object while nothing changes. */
   const quality = (): Quality => {
@@ -52,18 +63,19 @@ async function boot() {
   U.uLamps.value = Array.from({ length: 6 }, () => new THREE.Vector4());
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), road); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.renderOrder = 1; scene.add(ground);
 
-  const city = new City(scene, mats), car = new Car(models.car); scene.add(car.group); const fx = new Effects(pipe, scene); const wind = U.uWind.value;
+  const city = new City(scene, mats), car = new Car(models.car); scene.add(car.group); const blobs = new Blobs(); scene.add(blobs); const fx = new Effects(pipe, scene); const wind = U.uWind.value;
   // ---------- game state ----------
-  const st = { hp: 100, score: 0, dist: 0, kills: 0, civ: 0, t: 0, hurt: 0, safe: 0, shake: 0, near: 0, far: 9, beat: 0, danger: 0, lastVer: -1, slow: 1, crow: 20 };
+  const HARD = { easy: [0.6, 360, 0, 1], normal: [1, 240, 0, 1], hard: [1.5, 140, 0.2, 4 / 3] } as const, level3 = () => HARD[conf.diff as keyof typeof HARD] ?? HARD.normal; // damage, seconds to full heat, heat at the start, points
+  const st = { hp: 100, score: 0, dist: 0, kills: 0, civ: 0, t: 0, hurt: 0, safe: 0, shake: 0, near: 0, far: 9, beat: 0, danger: 0, lastVer: -1, slow: 1, crow: 20, rec: false };
   let toastT = 0; const toast = (s: string) => { const e = $("toast"); e.textContent = s; e.classList.add("on"); toastT = 1.8; };
-  const damage = (v: number) => { if (mode !== "drive") return; st.hp -= v; st.hurt = Math.min(1, st.hurt + v * 0.05); st.safe = 0; if (st.hp <= 0) finish(); };
+  const damage = (v: number) => { if (mode !== "drive") return; v *= level3()[0]; st.hp -= v; st.hurt = Math.min(1, st.hurt + v * 0.05); st.safe = 0; if (st.hp <= 0) finish(); };
   const props = new Props(scene, {
     knock: (t, x, z, s) => { const g = clamp(s / 9, 0.15, 1); if (t === "bin") { sound.play("bin", { x, z, gain: g }); sound.play("trash", { x, z, gain: g * 0.6 }); } else if (t === "can") sound.play("metal", { x, z, gain: g }); else if (t === "tin" || t === "bottle") sound.play("metal", { x, z, gain: g * 0.22, rate: 1.9 + Math.random() * 0.4 }); else sound.play(t === "bag" ? "trash" : "leaves", { x, z, gain: g * 0.8 }); if (t === "bin" || t === "can") { st.shake = Math.max(st.shake, g * 0.35); if (mode === "drive" && s > 4) haptic.impact("light"); } },
     lamp: (x, z) => { sound.play("crash", { x, z, gain: 0.8 }); sound.play("metal", { x, z, gain: 0.8, rate: 0.7 }); fx.sparks(x, 2.6, z, 34, car.vx, car.vz); st.shake = 0.8; damage(2); haptic.impact("heavy"); },
     carHit: (s, x, z) => { sound.play("crash", { x, z, gain: clamp(s / 11, 0.25, 1) }); fx.sparks(x, 0.7, z, Math.min(30, s * 3), car.vx, car.vz); st.shake = Math.max(st.shake, clamp(s / 11, 0.2, 1)); if (s > 4) damage((s - 4) * 0.9); haptic.impact("medium"); },
   });
   const crowd = new Crowd(models.people, scene, {
-    hit: (a, s) => { const g = clamp(s / 11, 0.35, 1); sound.play("flesh", { x: a.x, z: a.z, gain: g * 1.1, wet: 0.15 }); fx.blood(a.x, 0.9, a.z, car.vx * 0.7, car.vz * 0.7, 9); U.uBlood.value = Math.min(1, U.uBlood.value + 0.07); car.shove(0.955); st.shake = Math.max(st.shake, 0.45); if (mode !== "drive") return; haptic.impact("heavy"); if (a.zombie) { st.kills++; st.score += 25; damage(0.5); } else { st.civ++; st.score = Math.max(0, st.score - 100); toast("Це була людина. −100"); sound.play(crowd.sex(a) === "male" ? "manHit" : "womanScream", { x: a.x, z: a.z }); } },
+    hit: (a, s) => { const g = clamp(s / 11, 0.35, 1); sound.play("flesh", { x: a.x, z: a.z, gain: g * 1.1, wet: 0.15 }); if (conf.blood) fx.blood(a.x, 0.9, a.z, car.vx * 0.7, car.vz * 0.7, 9); if (conf.blood) U.uBlood.value = Math.min(1, U.uBlood.value + 0.07); car.shove(0.955); st.shake = Math.max(st.shake, 0.45); if (mode !== "drive") return; haptic.impact("heavy"); if (a.zombie) { st.kills++; st.score += 25 * level3()[3]; damage(0.5); } else { st.civ++; st.score = Math.max(0, st.score - 100); toast(t("human")); sound.play(crowd.sex(a) === "male" ? "manHit" : "womanScream", { x: a.x, z: a.z }); } },
     scream: (a, k) => { const m = crowd.sex(a) === "male"; sound.play(m ? "manScream" : "womanScream", { x: a.x, z: a.z, gain: k === "caught" ? 1.15 : 0.85, gap: 0.35, rate: 0.9 + a.seed * 0.22, wet: 0.5 }); },
     groan: (a, at) => sound.play(at ? "zombieAttack" : "zombie", { x: a.x, z: a.z, gain: at ? 0.95 : 0.75, gap: 0.25, rate: 0.82 + a.seed * 0.4, wet: 0.4 }),
     claw: (a) => { sound.play("metal", { x: a.x, z: a.z, gain: 0.4, rate: 0.6 + Math.random() * 0.2 }); damage(1.5); st.shake = Math.max(st.shake, 0.2); },
@@ -78,48 +90,39 @@ async function boot() {
 
   // ---------- sizes and quality ----------
   scene.traverse((o) => { const m = (o as THREE.Mesh).material; for (const k of Array.isArray(m) ? m : m ? [m] : []) if ((k as THREE.MeshStandardMaterial).isMeshStandardMaterial) (k as THREE.MeshStandardMaterial).envMap = env; });
+  let ui: Settings | undefined;
   const applyQuality = () => {
     const q = quality(), w = innerWidth, h = innerHeight, dpr = devicePixelRatio || 1, k = conf.res ? (dpr * +conf.res) / 100 : Math.min(q.scale, dpr) * dyn; sun.castShadow = q.shadow > 0; head.castShadow = q.shadow > 256; r.setPixelRatio(1); r.setSize(Math.round(w * k), Math.round(h * k), false); pipe.setup(Math.round(w * k), Math.round(h * k), q); pipe.film.value = conf.film ? 1 : 0;
     cam.aspect = w / h; cam.fov = w < h ? 72 : 54; cam.far = q.far * 1.08; U.uFar.value = VIEW.far = city.far = q.far; VIEW.lod = q.lod; VIEW.t = Math.tan((cam.fov * Math.PI) / 360) * cam.aspect * 1.12; cam.updateProjectionMatrix(); for (const s of [sun, head]) { const n = s === sun ? Math.max(512, q.shadow) : Math.min(1024, q.shadow); if (!s.castShadow) continue; if (s.shadow.mapSize.x !== n) { s.shadow.mapSize.set(n, n); s.shadow.map?.dispose(); s.shadow.map = null; } }
-    U.uLampN.value = q.lights; for (let i = q.lights; i < 6; i++) U.uLamps.value[i]!.set(0, -50, 0, 0); crowd.max = q.crowd; fx.quality(q.lights, q.rain, q.parts); props.quality(q.leaves); const e = document.getElementById("resnow"); if (e) e.textContent = `Зараз ${r.domElement.width}×${r.domElement.height}, екран ${Math.round(w * dpr)}×${Math.round(h * dpr)}`;
+    SUN.dynamic = q.name === "high" || q.name === "ultra"; sun.shadow.autoUpdate = SUN.dynamic; sun.shadow.needsUpdate = true; U.uLampN.value = q.lights; for (let i = q.lights; i < 6; i++) U.uLamps.value[i]!.set(0, -50, 0, 0); crowd.max = q.crowd; fx.quality(q.lights, q.rain, q.parts); props.quality(q.leaves); ui?.size();
   };
   addEventListener("resize", applyQuality); applyQuality();
 
   // ---------- controls ----------
-  const keys = new Set<string>(), touch = { steer: 0, gas: 0, brake: 0 };
-  addEventListener("keydown", (e) => { if (e.repeat) return; keys.add(e.code); if (e.code === "Escape") mode === "drive" ? pause() : mode === "pause" && resume(); if (/Arrow|Space/.test(e.code) && mode === "drive") e.preventDefault(); }); addEventListener("keyup", (e) => keys.delete(e.code));
-  { const pad = $("steer"), knob = $("knob"); let id = -1, x0 = 0; const mv = (x: number) => { const d = clamp((x - x0) / 62, -1, 1); touch.steer = -Math.sign(d) * Math.abs(d) ** 1.35; knob.style.transform = `translateX(${d * 46}px)`; }, end = (e: PointerEvent) => { if (e.pointerId !== id) return; id = -1; touch.steer = 0; knob.style.transform = ""; };
-    pad.addEventListener("pointerdown", (e) => { if (id !== -1) return; id = e.pointerId; x0 = e.clientX; pad.setPointerCapture(id); mv(x0); e.preventDefault(); }); pad.addEventListener("pointermove", (e) => { if (e.pointerId === id) mv(e.clientX); }); pad.addEventListener("pointerup", end); pad.addEventListener("pointercancel", end);
-    for (const k of ["gas", "brake"] as const) { const b = $(k), off = () => { touch[k] = 0; b.classList.remove("on"); }; b.addEventListener("pointerdown", (e) => { b.setPointerCapture(e.pointerId); touch[k] = 1; b.classList.add("on"); e.preventDefault(); }); b.addEventListener("pointerup", off); b.addEventListener("pointercancel", off); b.addEventListener("lostpointercapture", off); } }
-  const read = (): Input => { const k = (...c: string[]) => (c.some((q) => keys.has(q)) ? 1 : 0), brake = Math.max(touch.brake, k("ArrowDown", "KeyS", "Space")); return { steer: clamp(touch.steer + k("ArrowLeft", "KeyA") - k("ArrowRight", "KeyD"), -1, 1), gas: brake ? 0 : Math.max(touch.gas, k("ArrowUp", "KeyW"), conf.auto ? 0.72 : 0), brake }; };
+  const ctl = new Controls(), { keys, touch } = ctl; ctl.layout(); ctl.onNoTilt = () => { toast(t("tiltOff")); toastT = 3.5; };
+  addEventListener("keydown", (e) => { if (e.repeat) return; keys.add(e.code); if (e.code === "Escape") back(); if (/Arrow|Space/.test(e.code) && mode === "drive" && at === null) e.preventDefault(); }); addEventListener("keyup", (e) => keys.delete(e.code));
 
   // ---------- screens ----------
-  const show = (id: string | null) => { for (const s of ["menu", "paused", "over", "settings", "credits"]) $(s).hidden = s !== id; $("hud").hidden = !(mode === "drive" && id === null); };
-  const base = () => (mode === "pause" ? "paused" : mode === "over" ? "over" : "menu"); const best = () => { $("best").textContent = conf.best ? `Рекорд: ${conf.best}` : ""; };
-  const reset = () => { const s = (Math.random() * 1e6) | 0; setSeed(s); city.clear(); props.clear(); crowd.clear(); fx.clear(); const z = zStreet(0) + 24; car.reset(xStreet(0, 0), z, 0); { const p = { x: car.x, z: car.z }; collide(p, 1.2); car.x = p.x; } for (let k = 0; k < 40; k++) city.update(car.x, car.z, 1e4); reveal = 1e9; Object.assign(VIEW, { x: car.x, z: car.z, fx: 0, fz: 1 }); Object.assign(st, { hp: 100, score: 0, dist: 0, kills: 0, civ: 0, t: 0, hurt: 0, safe: 0, shake: 0, lastVer: -1, slow: 1 }); U.uBlood.value = 0; crowd.heat = 0; crowd.populate(car, 14, 60); camReady = false; };
-  const start = () => { void sound.start(); if (st.t > 0) reset(); mode = "drive"; st.near = 1; show(null); guard(true); toast(mobile ? "Ліворуч кермо, праворуч газ" : "WASD або стрілки"); toastT = 3.2; if (Math.random() < 0.9) setTimeout(() => sound.play("boom", { gain: 0.6, bus: "amb" }), 200); };
-  const pause = () => { if (mode !== "drive") return; mode = "pause"; keys.clear(); show("paused"); sound.muffled = 1; }, resume = () => { mode = "drive"; show(null); sound.muffled = 0; };
-  const finish = () => { mode = "over"; guard(false); haptic.notify("error"); sound.play("crash", { gain: 1 }); const rec = st.score > conf.best; if (rec) { conf.best = Math.floor(st.score); void save(); } $("stats").innerHTML = [["Рахунок", Math.floor(st.score) + (rec ? ", рекорд" : "")], ["Відстань", `${Math.floor(st.dist)} м`], ["Збито зомбі", st.kills], ["Постраждало людей", st.civ]].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join(""); setTimeout(() => { if (mode === "over") show("over"); }, 1400); $("hud").hidden = true; best(); };
-  const toMenu = () => { mode = "menu"; guard(false); reset(); best(); show("menu"); sound.muffled = 0; };
+  let at: string | null = "menu"; const inTg = insideTelegram() && app?.isVersionAtLeast("6.1") ? app.BackButton : undefined;
+  const show = (id: string | null) => { at = id; for (const s of ["menu", "paused", "over", "settings", "credits"]) $(s).hidden = s !== id; $("hud").hidden = !(mode === "drive" && id === null); id === "settings" || id === "credits" || id === "paused" ? inTg?.show() : inTg?.hide(); };
+  const base = () => (mode === "pause" ? "paused" : mode === "over" ? "over" : "menu"), best = () => { $("best").textContent = conf.best ? `${t("best")} ${conf.best}` : ""; };
+  /** One step back, wherever the player is: the header button, Telegram's own back button and Escape. */
+  const back = () => { if (at === "credits") show("settings"); else if (at === "settings") { void save(); show(base()); } else if (at === "paused") resume(); else if (mode === "drive") pause(); };
+  inTg?.onClick(back); document.querySelectorAll<HTMLElement>("[data-back]").forEach((b) => (b.onclick = back)); document.querySelectorAll<HTMLElement>("[data-open]").forEach((b) => (b.onclick = () => { void sound.start(); show(b.dataset.open!); }));
+  const far = (m: number) => (conf.unit === "mi" ? `${(m / 1609.34).toFixed(2)} ${t("mi")}` : `${Math.floor(m)} ${t("m")}`);
+  const stats = () => { $("stats").replaceChildren(...([["score", Math.floor(st.score) + (st.rec ? `, ${t("record")}` : "")], ["distance", far(st.dist)], ["kills", st.kills], ["civ", st.civ]] as [Key, string | number][]).flatMap(([k, v]) => { const a = document.createElement("dt"), b = document.createElement("dd"); a.textContent = t(k); b.textContent = String(v); return [a, b]; })); };
+  ui = new Settings($("tabs"), $("rows"), $("langs"), {
+    graphics: applyQuality, credits: () => show("credits"), level: () => ctl.level(), size: () => { const d = devicePixelRatio || 1; return [`${r.domElement.width}×${r.domElement.height}`, `${Math.round(innerWidth * d)}×${Math.round(innerHeight * d)}`]; },
+    controls: () => { ctl.release(); void ctl.sensor(false).then(() => ctl.sensor(true)); ctl.layout(); }, volume: (k) => sound.set(k, volume(conf[k])),
+    changed: (k) => { if (k === "sfx") { void sound.start(); sound.play("womanScream", { gain: 0.6 }); } if (k === "q") dyn = conf.q === "auto" ? LADDER[level]![1] : 1; if (k === "fps") $("fps").hidden = !conf.fps; if (k === "blood" && !conf.blood) U.uBlood.value = 0; if (k === "lang" || k === "unit") { best(); if (mode === "over") stats(); hudT = 0; } if (k === "weather") fx.weather = conf.weather as typeof fx.weather; if (k === "vib") haptic.impact("medium"); },
+  });
+  $("fps").hidden = !conf.fps; fx.weather = conf.weather as typeof fx.weather;
+  const reset = () => { rise(); const s = (Math.random() * 1e6) | 0; setSeed(s); city.clear(); props.clear(); crowd.clear(); fx.clear(); const z = zStreet(0) + 24; car.reset(xStreet(0, 0), z, 0); { const p = { x: car.x, z: car.z }; collide(p, 1.2); car.x = p.x; } for (let k = 0; k < 40; k++) city.update(car.x, car.z, 1e4); reveal = 1e9; Object.assign(VIEW, { x: car.x, z: car.z, fx: 0, fz: 1 }); Object.assign(st, { hp: 100, score: 0, dist: 0, kills: 0, civ: 0, t: 0, hurt: 0, safe: 0, shake: 0, lastVer: -1, slow: 1, rec: false }); U.uBlood.value = 0; crowd.heat = level3()[2]; crowd.populate(car, 14, 60); camReady = false; };
+  const start = () => { void sound.start(); if (st.t > 0) reset(); mode = "drive"; st.near = 1; show(null); guard(true); void ctl.sensor(true); ctl.lock(true); toast(t(mobile ? ({ strip: "hintStrip", buttons: "hintButtons", swipe: "hintSwipe", tilt: "hintTilt" } as const)[ctl.mode] : "hintKeys")); toastT = 3.6; if (Math.random() < 0.9) setTimeout(() => sound.play("boom", { gain: 0.6, bus: "amb" }), 200); };
+  const pause = () => { if (mode !== "drive") return; mode = "pause"; ctl.release(); ctl.lock(false); show("paused"); sound.muffled = 1; }, resume = () => { mode = "drive"; void ctl.sensor(true); ctl.lock(true); show(null); sound.muffled = 0; };
+  const finish = () => { mode = "over"; guard(false); haptic.notify("error"); sound.play("crash", { gain: 1 }); st.rec = Math.floor(st.score) > conf.best; if (st.rec) { conf.best = Math.floor(st.score); void save(); } ctl.release(); ctl.lock(false); void ctl.sensor(false); stats(); setTimeout(() => { if (mode === "over") show("over"); }, 1400); $("hud").hidden = true; best(); };
+  const toMenu = () => { mode = "menu"; guard(false); ctl.lock(false); void ctl.sensor(false); reset(); best(); show("menu"); sound.muffled = 0; };
   $("play").onclick = start; $("again").onclick = () => { reset(); st.t = 0; start(); }; $("home").onclick = toMenu; $("quit").onclick = toMenu; $("resume").onclick = resume; $("pause").onclick = pause;
-  document.querySelectorAll<HTMLElement>("[data-open]").forEach((b) => (b.onclick = () => { void sound.start(); show(b.dataset.open!); })); document.querySelector<HTMLElement>("[data-back]")!.onclick = () => show("settings"); $("done").onclick = () => { void save(); show(base()); };
-  for (const k of ["music", "sfx", "amb"] as const) { const e = $<HTMLInputElement>(`v-${k}`); e.value = String(conf[k]); const f = () => { conf[k] = +e.value; sound.set(k, (conf[k] / 100) ** 1.5 * 1.15); }; f(); e.oninput = f; e.onchange = () => { void save(); if (k === "sfx") sound.play("womanScream", { gain: 0.6 }); }; }
-  const pick = (key: "q" | "res" | "shadow" | "refl" | "ao" | "aa" | "view" | "crowd" | "fpsCap", name: string, opts: [string, string][]) => {
-    const l = document.createElement("label"), e = document.createElement("select"); l.append(name, e); for (const [v, n] of opts) e.add(new Option(n, v)); e.value = String(conf[key]); if (e.selectedIndex < 0) e.selectedIndex = 0;
-    e.onchange = () => { (conf as Record<string, unknown>)[key] = e.value; if (key === "q") { for (const k of ["res", "shadow", "refl", "ao", "aa", "view", "crowd"] as const) conf[k] = ""; dyn = e.value === "auto" ? LADDER[level]![1] : 1; } void save(); applyQuality(); sync(); }; $("gfx").append(l); return () => { e.value = String(conf[key]); };
-  };
-  const as: [string, string] = ["", "За рівнем"], all = [
-    pick("q", "Рівень графіки", [["auto", "Авто, за швидкістю телефона"], ["min", "Мінімальний"], ["low", "Легкий"], ["medium", "Середній"], ["high", "Високий"], ["ultra", "Ультра"]]),
-    pick("res", "Роздільна здатність 3D", [as, ["25", "25% екрана"], ["33", "33% екрана"], ["40", "40% екрана"], ["50", "50% екрана"], ["60", "60% екрана"], ["75", "75% екрана"], ["100", "100% екрана"]]),
-    pick("shadow", "Тіні", [as, ["0", "Без тіней"], ["256", "Лише від неба"], ["512", "Прості"], ["1024", "Звичайні"], ["2048", "Чіткі"]]),
-    pick("refl", "Відображення на мокрій дорозі", [as, ["0", "Прості"], ["9", "Легкі"], ["14", "Звичайні"], ["28", "Детальні"]]),
-    pick("ao", "Затінення й відбите світло", [as, ["0", "Вимкнено"], ["5", "Легке"], ["10", "Детальне"]]),
-    pick("aa", "Згладжування країв", [as, ["0", "Швидке"], ["2", "Краще, MSAA ×2"], ["4", "Найкраще, MSAA ×4"]]),
-    pick("view", "Де починається туман", [as, ["45", "Близько"], ["66", "Середньо"], ["85", "Далеко"]]),
-    pick("crowd", "Людей і зомбі на вулицях", [as, ["12", "Мало"], ["26", "Середньо"], ["44", "Багато"]]),
-    pick("fpsCap", "Частота кадрів", [["60", "Найвища"], ["30", "30, менше гріється"]]),
-  ], sync = () => all.forEach((f) => f());
-  { const f = $<HTMLInputElement>("film"), a = $<HTMLInputElement>("auto"), s = $<HTMLInputElement>("showfps"), sf = () => { $("fps").hidden = !conf.fps; }; s.checked = conf.fps; sf(); s.onchange = () => { conf.fps = s.checked; sf(); void save(); }; f.checked = conf.film; a.checked = conf.auto; f.onchange = () => { conf.film = f.checked; pipe.film.value = f.checked ? 1 : 0; void save(); }; a.onchange = () => { conf.auto = a.checked; void save(); }; }
   document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); sound.suspend(document.hidden); last = 0; });
 
   // ---------- frame ----------
@@ -134,12 +137,12 @@ async function boot() {
   const point = (i: number, p: THREE.Vector3, k: number) => { v3.copy(p).applyMatrix4(cam.matrixWorldInverse); U.uPtV.value[i]!.set(v3.x, v3.y, v3.z, k); };
   let reveal = 0;
   const step = (dt: number) => {
-    const live = mode === "drive", inp: Input = live ? read() : mode === "over" ? { steer: 0, gas: 0, brake: car.speed > 0.7 ? 0.4 : 0 } : { steer: 0, gas: 0, brake: 0 }; const ox = car.x, oz = car.z;
+    const live = mode === "drive", inp: Input = live ? ctl.read() : mode === "over" ? { steer: 0, gas: 0, brake: car.speed > 0.7 ? 0.4 : 0 } : { steer: 0, gas: 0, brake: 0 }; const ox = car.x, oz = car.z;
     if (mode !== "menu") { car.update(dt, inp); st.t += dt; } else car.update(dt, inp);
     city.update(car.x, car.z, 1.6, car.vx * 1.5, car.vz * 1.5); if (city.version !== st.lastVer) { st.lastVer = city.version; props.sync(city.chunks, car.x, car.z); }
     const k = 1 + 0.4 * Math.sin(U.uTime.value * 0.31); wind.set(0.9 * k, 0.45 * k + 0.3 * Math.sin(U.uTime.value * 0.17));
     props.update(dt, car, cam.position, wind, (q) => car.shove(q), (x, z) => { car.x += x; car.z += z; }); crowd.cars = props.wrecks; crowd.update(dt, car, mode !== "menu"); crowd.populate(car, 34, 1);
-    if (live) { const d = Math.hypot(car.x - ox, car.z - oz); if (d < 3) { st.dist += d; st.score += d * 0.4; } crowd.heat = clamp(st.t / 240, 0, 1); st.safe += dt; if (st.safe > 6 && st.hp < 100) st.hp = Math.min(100, st.hp + dt * 1.1); U.uBlood.value *= Math.exp(-dt * 0.006 * U.uRain.value); st.far -= dt; if (st.far < 0) { st.far = 9 + Math.random() * 20; faraway(); } let z = 0; for (const a of crowd.agents) if (a.zombie && !a.dead) z += Math.max(0, 1 - Math.hypot(a.x - car.x, a.z - car.z) / 24); st.danger = damp(st.danger, clamp(z / 4 + (st.hp < 30 ? 0.4 : 0), 0, 1), 0.7, dt); st.beat -= dt; if (st.hp < 35 && st.beat < 0) { st.beat = 0.62 + st.hp * 0.014; sound.play("heart", { gain: 0.9, rate: 1, wet: 0 }); } st.crow -= dt; if (st.crow < 0) { st.crow = 25 + Math.random() * 40; sound.play("crow", { gain: 0.5, x: car.x + 20 - Math.random() * 40, z: car.z + 25 }); } }
+    if (live) { const d = Math.hypot(car.x - ox, car.z - oz); if (d < 3) { st.dist += d; st.score += d * 0.4 * level3()[3]; } crowd.heat = clamp(level3()[2] + st.t / level3()[1], 0, 1); st.safe += dt; if (st.safe > 6 && st.hp < 100) st.hp = Math.min(100, st.hp + dt * 1.1); U.uBlood.value *= Math.exp(-dt * 0.006 * U.uRain.value); st.far -= dt; if (st.far < 0) { st.far = 9 + Math.random() * 20; faraway(); } let z = 0; for (const a of crowd.agents) if (a.zombie && !a.dead) z += Math.max(0, 1 - Math.hypot(a.x - car.x, a.z - car.z) / 24); st.danger = damp(st.danger, clamp(z / 4 + (st.hp < 30 ? 0.4 : 0), 0, 1), 0.7, dt); st.beat -= dt; if (st.hp < 35 && st.beat < 0) { st.beat = 0.62 + st.hp * 0.014; sound.play("heart", { gain: 0.9, rate: 1, wet: 0 }); } st.crow -= dt; if (st.crow < 0) { st.crow = 25 + Math.random() * 40; sound.play("crow", { gain: 0.5, x: car.x + 20 - Math.random() * 40, z: car.z + 25 }); } }
     if (st.hp < 45 && mode !== "menu") { acc += dt * (st.hp < 20 ? 14 : 6); while (acc > 1) { acc--; const p = car.at((Math.random() - 0.5) * 0.7, 1.15, 1.6); fx.add({ x: p.x, y: p.y, z: p.z, vx: car.vx * 0.5, vy: 1, vz: car.vz * 0.5, kind: 1, life: 2, s0: 0.3, s1: 1.8, a: 0.4 }); } }
     const sp = Math.abs(car.speed); if (sp > 6 && Math.random() < dt * sp * 1.6) { const s = Math.random() < 0.5 ? 1 : -1, p = car.at(s * 0.8, 0.12, -1.75); fx.add({ x: p.x, y: p.y, z: p.z, vx: car.vx * 0.45 + (Math.random() - 0.5), vy: 0.9, vz: car.vz * 0.45 + (Math.random() - 0.5), life: 0.55, s0: 0.25, s1: 1.1 + sp * 0.03, a: 0.08 + U.uRain.value * 0.12 }); }
     if (Math.random() < dt * (3 + inp.gas * 9)) { const p = car.at(-0.62, 0.36, -2.45); fx.add({ x: p.x, y: p.y, z: p.z, vx: car.vx * 0.6 - Math.sin(car.yaw) * 0.8, vy: 0.25, vz: car.vz * 0.6 - Math.cos(car.yaw) * 0.8, life: 1.1, s0: 0.1, s1: 0.8, a: 0.16 }); }
@@ -148,39 +151,51 @@ async function boot() {
     const sp = clamp(Math.abs(car.speed) / 20, 0, 1), menu = mode === "menu"; st.shake = Math.max(0, st.shake - dt * 2.2);
     if (menu) { const a = car.yaw + Math.PI + 2.55 + Math.sin(U.uTime.value * 0.11) * 0.35, d = cam.aspect < 1 ? 6.9 : 6, q = Math.min(d, rayWall(car.x, car.z, Math.sin(a), Math.cos(a), d + 1) - 0.5); cp.set(car.x + Math.sin(a) * q, 1.05, car.z + Math.cos(a) * q); ct.set(car.x, cam.aspect < 1 ? 0.35 : 0.9, car.z); if (cam.aspect >= 1) { ct.x += Math.cos(a) * -1.6; ct.z += Math.sin(a) * 1.6; } camYaw = a + Math.PI; cam.position.copy(cp); camReady = false; }
     else {
-      const back = car.speed < -1.5; if (!camReady) { camYaw = car.yaw; camReady = true; } camYaw += angDiff(car.yaw, camYaw) * (1 - Math.exp(-(back ? 2 : 4.2) * dt)); const d = (cam.aspect < 1 ? 8.6 : 7.8) + sp * 1.4, bx = -Math.sin(camYaw), bz = -Math.cos(camYaw), w = Math.min(d, rayWall(car.x, car.z, bx, bz, d + 1) - 0.4), h = 6.1 + sp * 0.5 + (d - w) * 0.35; const p = { x: car.x + bx * w, z: car.z + bz * w }; collide(p, 0.35); cp.set(p.x, h, p.z);
+      const back = car.speed < -1.5; if (!camReady) { camYaw = car.yaw; camReady = true; } camYaw += angDiff(car.yaw, camYaw) * (1 - Math.exp(-(back ? 2 : 4.2) * dt)); const zoom = conf.cam === "near" ? 0.82 : conf.cam === "far" ? 1.2 : 1, d = ((cam.aspect < 1 ? 8.6 : 7.8) + sp * 1.4) * zoom, bx = -Math.sin(camYaw), bz = -Math.cos(camYaw), w = Math.min(d, rayWall(car.x, car.z, bx, bz, d + 1) - 0.4), h = 6.1 * zoom + sp * 0.5 + (d - w) * 0.35; const p = { x: car.x + bx * w, z: car.z + bz * w }; collide(p, 0.35); cp.set(p.x, h, p.z);
       if (st.near > 0) { st.near = Math.max(0, st.near - dt * 0.8); const e = st.near ** 2 * (3 - 2 * st.near); cam.position.lerp(cp, 1 - e * 0.985); } else cam.position.set(cp.x, damp(cam.position.y, cp.y, 6, dt), cp.z); ct.set(car.x - bx * (4.6 + sp * 2.5), 0.9, car.z - bz * (4.6 + sp * 2.5));
-      const s = st.shake ** 2 * 0.16 + sp * sp * 0.006, t = U.uTime.value * 34; cam.position.x += Math.sin(t) * s; cam.position.y += Math.sin(t * 1.31 + 2) * s; ct.y += Math.sin(t * 0.9) * s * 1.5;
+      const s = conf.shake ? st.shake ** 2 * 0.16 + sp * sp * 0.006 : 0, t = U.uTime.value * 34; cam.position.x += Math.sin(t) * s; cam.position.y += Math.sin(t * 1.31 + 2) * s; ct.y += Math.sin(t * 0.9) * s * 1.5;
     }
     cam.lookAt(ct); cam.updateMatrixWorld(); VIEW.x = cam.position.x; VIEW.z = cam.position.z; const l = Math.hypot(ct.x - cam.position.x, ct.z - cam.position.z) || 1; VIEW.fx = (ct.x - cam.position.x) / l; VIEW.fz = (ct.z - cam.position.z) / l;
+  };
+  const contact = () => { // soft dark spots stand in for the moving shadows of the sky light
+    blobs.begin(); blobs.put(car.x, car.z, car.yaw, 2.7, 5.6, 0.8); for (const a of crowd.agents) if (seen(a.x, a.z, 1.5)) blobs.put(a.x, a.z, 0, a.dead ? 1.5 : 0.95, a.dead ? 1.5 : 0.95, a.dead ? 0.45 : 0.6); props.blobs(blobs.put); blobs.end();
   };
   const draw = (dt: number) => {
     U.uTime.value = (U.uTime.value + dt) % 3600; camera(dt); crowd.pose();
     // lights
-    const o = 1 / 1.4, sx = Math.round(car.x + Math.sin(camYaw) * 12), sz = Math.round(car.z + Math.cos(camYaw) * 12); sun.target.position.set(sx, 0, sz); sun.position.set(sx + 26 * o, 62 * o, sz + 34 * o); sun.intensity = 0.5 + U.uFlash.value * 7; hemi.intensity = 0.42 + U.uFlash.value * 1.6;
-    const on = mode === "over" ? (Math.sin(U.uTime.value * 31) > 0.3 ? 0.5 : 0.1) : 1, p = car.at(0, 1.2, 2.4), f = car.at(0, 0.1, 13); head.position.copy(p); head.target.position.copy(f); head.intensity = 1300 * on; U.uHeadPos.value.copy(p); U.uHeadDir.value.set(f.x - p.x, f.y - p.y, f.z - p.z).normalize(); U.uHead.value = on; car.mat("lamp").emissiveIntensity = 7 * on;
+    const o = 1 / 1.4, gx = car.x + Math.sin(camYaw) * 12, gz = car.z + Math.cos(camYaw) * 12; if (SUN.dynamic || Math.hypot(gx - sun.target.position.x, gz - sun.target.position.z) > 7) { const sx = Math.round(gx), sz = Math.round(gz); sun.target.position.set(sx, 0, sz); sun.position.set(sx + 26 * o, 62 * o, sz + 34 * o); sun.shadow.needsUpdate = true; } sun.intensity = 0.5 + U.uFlash.value * 7; hemi.intensity = 0.42 + U.uFlash.value * 1.6;
+    const on = mode === "over" ? (Math.sin(U.uTime.value * 31) > 0.3 ? 0.5 : 0.1) : 1, p = car.at(0, 1.2, 2.4), f = car.at(0, 0.1, 13); head.position.copy(p); head.target.position.copy(f); head.intensity = 1300 * on; U.uHeadPos.value.copy(p); U.uHeadDir.value.set(f.x - p.x, f.y - p.y, f.z - p.z).normalize(); U.uHead.value = on; car.look.glow("lamp", 7 * on);
     const wd = rayWall(car.x, car.z, Math.sin(car.yaw), Math.cos(car.yaw), 34) - 2.4; point(1, car.at(0, 1.3, 2.4 + Math.max(0.3, wd - 1.4)), (on * 6 * clamp(1 - wd / 32, 0, 1) * clamp(wd / 5, 0.15, 1)) / (1 + wd * 0.06)); point(0, car.at(0, 0.42, -3.2), car.braking ? 6 : 1.1);
     let up = reveal || 2; reveal = 0; // new blocks reach the GPU a couple of meshes per frame, while the fog still hides them
-    for (const c of city.chunks.values()) { const d = dist(c.rect, cam.position.x, cam.position.z); for (const m of c.group.children as THREE.Mesh[]) { const n = m.name; m.visible = d < (n === "fine" ? 24 : n === "metal" ? 36 : n === "shadow" ? 36 : n === "paint" ? 40 : pipe.q.far); m.receiveShadow = d < 34; if (n === "detail") m.castShadow = d < 12 && (pipe.q.name === "high" || pipe.q.name === "ultra"); if (m.visible && !m.userData.up) { if (up-- > 0) m.userData.up = 1; else m.visible = false; } } }
-    lamps(); fx.update(dt, cam.position, city.chunks.values(), wind, 1); ground.position.set(Math.round(car.x), 0, Math.round(car.z)); st.hurt = Math.max(0, st.hurt - dt * 0.9); pipe.damage.value = st.hurt + (mode === "drive" && st.hp < 25 ? 0.18 + 0.1 * Math.sin(U.uTime.value * 6) : 0);
+    for (const c of city.chunks.values()) { const d = dist(c.rect, cam.position.x, cam.position.z); for (const m of c.group.children as THREE.Mesh[]) { const n = m.name; m.visible = d < (n === "near" ? (pipe.q.far > 70 ? 36 : 30) : n === "shadow" ? 40 : n === "paint" ? 40 : pipe.q.far); m.receiveShadow = d < 34; if (n === "detail") m.castShadow = d < 12 && (pipe.q.name === "high" || pipe.q.name === "ultra"); if (m.visible && !m.userData.up) { if (up-- > 0) { m.userData.up = 1; if (n === "shadow") sun.shadow.needsUpdate = true; } else m.visible = false; } } }
+    if (!SUN.dynamic) contact(); blobs.visible = !SUN.dynamic; lamps(); fx.update(dt, cam.position, city.chunks.values(), wind, 1); ground.position.set(Math.round(car.x), 0, Math.round(car.z)); st.hurt = Math.max(0, st.hurt - dt * 0.9); pipe.damage.value = st.hurt + (mode === "drive" && st.hp < 25 ? 0.18 + 0.1 * Math.sin(U.uTime.value * 6) : 0);
     pipe.render(cam);
   };
-  const hud = (dt: number) => { $("score").textContent = String(Math.floor(st.score)); $("dist").textContent = `${Math.floor(st.dist)} м`; $("speed").textContent = String(Math.round(Math.abs(car.speed) * 3.6)); $("hp").style.transform = `scaleX(${clamp(st.hp / 100, 0, 1)})`; $("hp").parentElement!.classList.toggle("low", st.hp < 30); if (toastT > 0 && (toastT -= dt) <= 0) $("toast").classList.remove("on"); };
-  let sum = 0, cnt = 0, skip = 40, before = 0, calm = 0, cap = 19.5, ceil = 0, shown = 0;
-  const go = (l: number) => { level = clamp(l, 0, LADDER.length - 1); const t = LADDER[level]!, full = t[0] !== autoTier; autoTier = t[0]; dyn = t[1]; skip = full ? 45 : 12; conf.level = level; void save(); applyQuality(); };
-  const adapt = (ms: number) => { // measures short windows and moves along the ladder
-    if (skip > 0) { skip--; return; } sum += ms; if (++cnt < 40) return; const avg = sum / cnt; sum = cnt = 0; shown = avg;
-    if (conf.q !== "auto") return;
+  let hudT = 0; const put = (id: string, v: string) => { const e = $(id); if (e.textContent !== v) e.textContent = v; };
+  const hud = (dt: number) => { // ten times a second is enough for the eye, and every change costs the browser a layout
+    if (toastT > 0 && (toastT -= dt) <= 0) $("toast").classList.remove("on"); if ((hudT -= dt) > 0) return; hudT = 0.1;
+    put("score", String(Math.floor(st.score))); put("dist", far(st.dist)); put("speed", String(Math.round(Math.abs(car.speed) * (conf.unit === "mi" ? 2.237 : 3.6)))); put("unit", t(conf.unit === "mi" ? "mph" : "kmh")); $("hp").style.transform = `scaleX(${clamp(st.hp / 100, 0, 1)})`; $("hp").parentElement!.classList.toggle("low", st.hp < 30);
+  };
+  let sum = 0, cnt = 0, late = 0, skip = 40, before = 0, calm = 0, cap = 19.5, ceil = 0, shown = 0, busy = 0, bad = 0, worst = 0, better = false;
+  const go = (l: number) => { level = clamp(l, 0, LADDER.length - 1); const n = LADDER[level]!, full = n[0] !== autoTier; autoTier = n[0]; dyn = n[1]; skip = full ? 45 : 12; saveLevel(level); applyQuality(); };
+  /** A better level is tried only between drives, because switching it costs a visible pause. */
+  function rise() { if (better && level > 0) { better = false; calm = 0; go(level - 1); } }
+  const adapt = (ms: number) => { // measures short windows, both the average and how many frames came late, and moves along the ladder
+    if (skip > 0) { skip--; return; } sum += ms; if (ms > 22) late++; if (++cnt < 40) return; const avg = sum / cnt, share = late / cnt; sum = cnt = late = 0; shown = avg;
+    if (conf.q !== "auto") return; const slow30 = conf.fpsCap === "30";
     if (before && Math.abs(avg - before) < 1.2 && Math.abs(avg - 33.3) < 1.5 && cap < 30) { cap = 36; before = 0; go(level - 2); return; } // the phone itself holds 30 fps (low power mode): dropping quality is pointless
-    if (avg > (conf.fpsCap === "30" ? 38 : cap) && level < LADDER.length - 1) { calm = 0; ceil = Math.max(ceil, level + 1); before = avg; go(level + (avg > 28 ? 2 : 1)); } else { before = 0; calm = avg < (conf.fpsCap === "30" ? 34 : 17.6) ? calm + 1 : 0; if (calm > 24 && level > ceil && level > (mobile ? 2 : 0)) { calm = 0; go(level - 1); } }
+    if (avg > (slow30 ? 38 : cap) && level < LADDER.length - 1) { calm = 0; better = false; ceil = Math.max(ceil, level + 1); before = avg; go(level + (avg > 28 ? 2 : 1)); return; }
+    before = 0; bad = !slow30 && cap < 30 && share > 0.07 ? bad + 1 : 0; // a steady sprinkle of late frames looks worse than a slightly softer picture
+    if (bad >= 3 && level < LADDER.length - 1 && (!worst || share < worst * 0.75)) { bad = 0; worst = share; calm = 0; better = false; ceil = Math.max(ceil, level + 1); go(level + 1); return; }
+    calm = share < 0.03 && avg < (slow30 ? 34 : 17.6) ? calm + 1 : 0; if (calm > 24 && level > ceil && level > (mobile ? 2 : 0)) better = true;
   };
   const tick = (now: number) => {
-    requestAnimationFrame(tick); if (conf.fpsCap === "30" && last && now - last < 28) return; if (!last) { last = now; return; } const raw = now - last; last = now; const dt = Math.min(raw / 1000, 0.05); frames++; if (raw < 250 && mode !== "pause" && !document.hidden) adapt(raw); if (conf.fps && frames % 30 === 0) $("fps").textContent = `${Math.round(1000 / (shown || raw))} к/с, ${r.domElement.width}×${r.domElement.height}, ${{ min: "мінімальний", low: "легкий", medium: "середній", high: "високий", ultra: "ультра" }[pipe.q.name]}`;
+    requestAnimationFrame(tick); if (last && now - last < (conf.fpsCap === "30" ? 28 : conf.fpsCap === "60" ? 10 : 0)) return; if (!last) { last = now; return; } const raw = now - last; last = now; const dt = Math.min(raw / 1000, 0.05); frames++; if (raw < 250 && mode !== "pause" && !document.hidden) adapt(raw); if (conf.fps && frames % 30 === 0) $("fps").textContent = `${Math.round(1000 / (shown || raw))} ${t("fps")}, CPU ${busy.toFixed(1)} ms, ${r.domElement.width}×${r.domElement.height}, ${t(({ min: "qMin", low: "qLow", medium: "qMed", high: "qHigh", ultra: "qUltra" } as const)[pipe.q.name])}`; const t0 = performance.now();
     if (mode === "pause") { if (frames % 3) return; draw(0.0001); } else { const s = mode === "over" ? 0.35 : 1, n = dt > 0.026 ? 2 : 1; for (let i = 0; i < n; i++) step((dt * s) / n); draw(dt * s); hud(dt); }
-    sound.listener(cam.position.x, cam.position.z, camYaw); sound.frame({ rpm: car.rpm, gas: car.gas, speed: car.speed, slip: car.slip, rain: U.uRain.value, wind: 0.5 + 0.4 * Math.sin(U.uTime.value * 0.31), panic: lerp(0.75, 0.4, crowd.heat), alive: mode === "over" ? 0.25 : 1, menu: mode === "menu", danger: mode === "drive" ? st.danger : 0.25 });
+    sound.listener(cam.position.x, cam.position.z, camYaw); sound.frame({ rpm: car.rpm, gas: car.gas, speed: car.speed, slip: car.slip, rain: U.uRain.value, wind: 0.5 + 0.4 * Math.sin(U.uTime.value * 0.31), panic: lerp(0.75, 0.4, crowd.heat), alive: mode === "over" ? 0.25 : 1, menu: mode === "menu", danger: mode === "drive" ? st.danger : 0.25 }); busy += (performance.now() - t0 - busy) * 0.05;
   };
   reset(); best(); step(0.016); draw(0.016); await r.compileAsync(scene, cam).catch(() => {});
-  const b = $<HTMLButtonElement>("play"); b.disabled = false; b.textContent = "Їхати"; if (!location.hash.includes("test")) requestAnimationFrame(tick);
-  if (import.meta.env.DEV || location.hash.includes("test")) Object.assign(window, { G: { sound, car, crowd, props, city, fx, st, pipe, cam, r, U, conf, step, draw, hud, start, keys, touch, reset, applyQuality, rayWall, setMode: (m: Mode) => (mode = m), setTier: (q: Q) => { conf.q = q; applyQuality(); }, agents: (): Agent[] => crowd.agents } });
+  const b = $<HTMLButtonElement>("play"); b.disabled = false; b.textContent = t("play");  b.dataset.t = "play"; if (!location.hash.includes("test")) requestAnimationFrame(tick);
+  if (import.meta.env.DEV || location.hash.includes("test")) Object.assign(window, { G: { ctl, ui, show, lang, sound, car, crowd, props, city, fx, st, pipe, cam, r, U, conf, step, draw, hud, start, keys, touch, reset, applyQuality, rayWall, setMode: (m: Mode) => (mode = m), setTier: (q: typeof conf.q) => { conf.q = q; applyQuality(); }, agents: (): Agent[] => crowd.agents } });
 }
-boot().catch((e) => { console.error(e); const b = $<HTMLButtonElement>("play"); b.textContent = "Не вдалося запустити 3D"; $("tag").textContent = "Онови Telegram або відкрий гру в Safari."; });
+boot().catch((e) => { console.error(e); const b = $<HTMLButtonElement>("play"); b.textContent = t("noGl"); b.dataset.t = "noGl"; $("tag").textContent = t("noGlHint"); $("tag").dataset.t = "noGlHint"; });

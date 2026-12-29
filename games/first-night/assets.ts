@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import peopleUrl from "./assets/people.bin?url";
 import carUrl from "./assets/car.bin?url";
 import peopleMeta from "./assets/people.json";
@@ -13,7 +14,7 @@ export async function bin(url: string, name: string): Promise<ArrayBuffer> {
 }
 export { peopleMeta, carMeta };
 
-export interface Models { people: Record<string, THREE.BufferGeometry>; car: Record<"body" | "wheel" | "steer", THREE.BufferGeometry> }
+export interface Models { people: Record<string, THREE.BufferGeometry>; car: Record<"body" | "glass" | "wheel", THREE.BufferGeometry> }
 
 export async function loadModels(): Promise<Models> {
   const [pb, cb] = await Promise.all([bin(peopleUrl, "people.bin"), bin(carUrl, "car.bin")]);
@@ -34,16 +35,13 @@ export async function loadModels(): Promise<Models> {
     return g;
   };
   for (const [name, m] of Object.entries(peopleMeta.chars)) { people[name] = body(m); people[`${name}:far`] = body(m.lod); }
-  const car = {} as Models["car"];
-  for (const [name, m] of Object.entries(carMeta.parts)) {
-    const g = new THREE.BufferGeometry();
-    const q = new Int16Array(cb, m.pos, m.nv * 3), n = new Int8Array(cb, m.nor, m.nv * 4), p = new Float32Array(m.nv * 3), c = new Float32Array(m.nv * 3), nn = new Int8Array(m.nv * 4);
-    for (let i = 0; i < p.length; i++) p[i] = q[i]! / 12000;
-    for (let i = 0; i < m.nv; i++) { const a = 0.25 + 0.75 * (n[i * 4 + 3]! / 127); c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = a; for (let k = 0; k < 3; k++) nn[i * 4 + k] = n[i * 4 + k]!; }
-    g.setAttribute("position", new THREE.BufferAttribute(p, 3)); g.setAttribute("normal", new THREE.BufferAttribute(nn, 4, true)); g.setAttribute("color", new THREE.BufferAttribute(c, 3));
-    g.setIndex(new THREE.BufferAttribute(new Uint32Array(cb, m.idx, m.ni), 1));
-    for (const [mat, s, l] of m.groups as number[][]) g.addGroup(s!, l!, mat!);
-    car[name as "body"] = g;
-  }
+  // the vertices of every material group are split off so that each can carry its material number
+  const part = (m: { nv: number; pos: number; nor: number; idx: number; groups: number[][] }, pickG: (mat: string) => boolean) => {
+    const q = new Int16Array(cb, m.pos, m.nv * 3), n = new Int8Array(cb, m.nor, m.nv * 4), P: number[] = [], N: number[] = [], C: number[] = [], I: number[] = [];
+    for (const [mat, s, l] of m.groups as [number, number, number][]) { if (!pickG(carMeta.materials[mat]!)) continue; const x = new Uint32Array(cb, m.idx + s * 4, l), map = new Map<number, number>(); for (const v of x) { let k = map.get(v); if (k === undefined) { k = P.length / 3; map.set(v, k); P.push(q[v * 3]! / 12000, q[v * 3 + 1]! / 12000, q[v * 3 + 2]! / 12000); N.push(n[v * 4]!, n[v * 4 + 1]!, n[v * 4 + 2]!, 0); const a = 64 + 191 * (n[v * 4 + 3]! / 127); C.push(a, a, a, mat); } I.push(k); } }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(P), 3)); g.setAttribute("normal", new THREE.BufferAttribute(new Int8Array(N), 4, true)); g.setAttribute("color", new THREE.BufferAttribute(new Uint8Array(C), 4, true)); g.setIndex(P.length / 3 > 65535 ? new THREE.BufferAttribute(new Uint32Array(I), 1) : new THREE.BufferAttribute(new Uint16Array(I), 1)); return g;
+  };
+  const solid = (n: string) => n !== "glass", { body: B, wheel: W, steer: S } = carMeta.parts, st = part(S, solid).applyMatrix4(new THREE.Matrix4().makeRotationX(-0.45).setPosition(carMeta.steer[0]!, carMeta.steer[1]!, carMeta.steer[2]!));
+  const car = { body: mergeGeometries([part(B, solid), st])!, glass: part(B, (n) => !solid(n)), wheel: part(W, solid) };
   return { people, car };
 }

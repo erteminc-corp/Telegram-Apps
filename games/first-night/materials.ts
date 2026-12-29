@@ -11,6 +11,7 @@ export const U = {
   uAmb: { value: new THREE.Color(0.1, 0.12, 0.17) },
   // the same lamps in view space, for the cheap light loop below
   uLampV: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) }, uLampN: { value: 6 }, uDownV: { value: new THREE.Vector3(0, -1, 0) }, uPtV: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPtC: { value: [new THREE.Color(0xff2010), new THREE.Color(0xffe2c0)] }, uFar: { value: 70 },
+  uWallC: { value: null as THREE.Texture | null }, uWallN: { value: null as THREE.Texture | null },
   uGrime: { value: 0.2 }, uBlood: { value: 0 },
 };
 // Street lamps are lit by one compact loop instead of full spot lights: much cheaper per pixel.
@@ -80,11 +81,14 @@ function wetGround(t: tex.Tex, key: string, tile: number, puddles: number, base:
 
 export function cityMaterials() {
   const br = tex.brick(), pl = tex.plaster(), co = tex.concrete(), as = tex.asphalt(), pv = tex.paving(); U.uNoise.value = tex.noise();
-  const wall = (t: tex.Tex, n: number) => patch(new THREE.MeshLambertMaterial({ map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(n, n), vertexColors: true }), "wall", (s) => {
-    worldPos(s); // rain streaks and damp near the ground
-    s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+  const stack = (k: "map" | "normalMap") => { const l = [br, pl, co].map((t) => t[k].image.data as Uint8Array), d = new Uint8Array(l[0]!.length * 3); l.forEach((x, i) => d.set(x, i * l[0]!.length)); const t = new THREE.DataArrayTexture(d, br[k].image.width, br[k].image.height, 3); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.colorSpace = br[k].colorSpace; t.needsUpdate = true; return t; };
+  U.uWallC.value = stack("map"); U.uWallN.value = stack("normalMap");
+  // brick, plaster and concrete share one material: the layer number sits in the vertex colour's alpha
+  const wall = patch(new THREE.MeshLambertMaterial({ vertexColors: true }), "wall", (s) => {
+    worldPos(s); s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vWuv;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvWuv=uv;");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vWuv; uniform sampler2DArray uWallC,uWallN;").replace("#include <color_fragment>", `vec3 wq=vec3(vWuv,floor(vColor.a*255.+.5)); diffuseColor.rgb*=vColor.rgb*texture(uWallC,wq).rgb;
       vec2 wuv=vec2(vWP.x+vWP.z,vWP.y); float st=texture2D(uNoise,wuv*vec2(.21,.012)).g; float damp=smoothstep(2.6,.0,vWP.y+texture2D(uNoise,wuv*.06).r*2.-1.); diffuseColor.rgb*=mix(1.,.55,smoothstep(.45,.8,st)*.7)*mix(1.,.55,damp);`)
-      .replace("#include <roughnessmap_fragment>", "float roughnessFactor=roughness*mix(1.,.5,max(damp,smoothstep(.5,.8,st)*.8));");
+      .replace("#include <normal_fragment_maps>", "{ vec2 wn=texture(uWallN,wq).xy*2.-1.; vec3 up=viewMatrix[1].xyz, tg=cross(up,normal); normal=normalize(normal+tg*wn.x*.85+up*wn.y*.85*step(.1,dot(tg,tg))); }");
   });
   const glass = patch(new THREE.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.06, metalness: 0.0, envMapIntensity: 1.5, vertexColors: true }), "glass", (s) => {
     worldPos(s);
@@ -100,13 +104,14 @@ export function cityMaterials() {
         totalEmissiveRadiance+=warm*lit*fl*mix(body*.95,shelf*room*.85,sh); }`);
   });
   const detail = patch(new THREE.MeshLambertMaterial({ vertexColors: true }), "detail", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\nfloat dn=texture2D(uNoise,(vWP.xz+vWP.y*.7)*.9).b; diffuseColor.rgb*=.7+.6*dn;"); });
-  const metal = patch(new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xb0b0b0 }), "metal", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\nfloat dn=texture2D(uNoise,vec2(vWP.x+vWP.z,vWP.y*.6+vWP.z*.3)*.8).r; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.07,.03),smoothstep(.62,.78,dn)*.8);"); });
+  // thin bars, pipes and frames, only drawn close by; alpha 0 marks bare metal that rusts
+  const near = patch(new THREE.MeshLambertMaterial({ vertexColors: true }), "near", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", `float mt=step(vColor.a,.5); diffuseColor.rgb*=vColor.rgb; float dn=texture2D(uNoise,vec2(vWP.x+vWP.z,vWP.y*.6+vWP.z*.3)*.8).r; diffuseColor.rgb=mix(diffuseColor.rgb*(.7+.6*dn),mix(diffuseColor.rgb*.43,vec3(.16,.07,.03),smoothstep(.62,.78,dn)*.8),mt);`); });
   const st = tex.signs(), sign = patch(new THREE.MeshLambertMaterial({ map: st, vertexColors: true }), "sign", (s) => {
     worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "{ float k=vColor.r; float fk=fract(floor(vWP.x*.7)*.37+floor(vWP.z*.7)*.73); if(fk>.7) k*=.25+.75*step(.35,texture2D(uNoise,vec2(uTime*.9+fk*5.,fk)).a); totalEmissiveRadiance+=texture2D(map,vMapUv).rgb*k*2.4; }"); });
   const paving = wetGround(pv, "paving", 3, 0.55, 0.62), road = wetGround(as, "road", 1.7, 1, 0.5);
   const paint = patch(new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false }), "paint", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a=.75*smoothstep(.35,.62,texture2D(uNoise,vWP.xz*.31).b*.6+texture2D(uNoise,vWP.xz*1.7).a*.4)*(1.-.75*puddleMask(vWP.xz));"); });
   const shadow = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }); shadow.shadowSide = THREE.DoubleSide;
-  const mats: CityMaterials = { brick: wall(br, 1), plaster: wall(pl, 0.7), concrete: wall(co, 0.8), detail, fine: detail, metal, glass, sign, paving, paint, shadow };
+  const mats: CityMaterials = { wall, near, detail, glass, sign, paving, paint, shadow };
   return { mats, road, shiny: [glass, paving, road] as THREE.MeshStandardMaterial[] };
 }
 
@@ -128,23 +133,24 @@ export function skylineMaterial(): THREE.ShaderMaterial {
 }
 export const BOLT = { dir: { value: new THREE.Vector3(0, 0.4, 1).normalize() }, seed: { value: 0 }, on: { value: 0 } };
 
-export function carMaterials(names: readonly string[]): THREE.Material[] {
-  const dirt: Patch = (s) => {
+type Part = { c: number; r: number; m?: number; e?: number; ei?: number; dirt?: 1 };
+const CAR: Record<string, Part> = {
+  paint: { c: 0x65764c, r: 0.27, m: 0.2, dirt: 1 }, trim: { c: 0x141516, r: 0.62, dirt: 1 }, steel: { c: 0x3a3c3f, r: 0.38, m: 0.75, dirt: 1 }, chrome: { c: 0xaeb2b6, r: 0.16, m: 1 }, glass: { c: 0x0c1112, r: 0.03 },
+  lamp: { c: 0xd8dcd8, r: 0.1, e: 0xfff0d0, ei: 7 }, tail: { c: 0x5a0605, r: 0.2, e: 0xff1208, ei: 1.6 }, amber: { c: 0xa04a08, r: 0.2, e: 0xff7a10, ei: 0.25 }, tire: { c: 0x131314, r: 0.78, dirt: 1 }, fabric: { c: 0x3a3026, r: 0.95 },
+  canvas: { c: 0x5a4d32, r: 0.95, dirt: 1 }, red: { c: 0x7a1410, r: 0.45, dirt: 1 }, led: { c: 0xffffff, r: 0.2, e: 0xdfeaff, ei: 1.2 }, plate: { c: 0xb8b8b0, r: 0.5, dirt: 1 }, dark: { c: 0x0c0c0d, r: 0.75 },
+};
+/** The whole car is one draw call: each vertex carries the number of its part, the look comes from uniform arrays. */
+export function carMaterial(names: readonly string[]) {
+  const C = names.map((n) => { const p = CAR[n]!, c = new THREE.Color(p.c); return new THREE.Vector4(c.r, c.g, c.b, p.r); }), base = names.map((n) => new THREE.Color(CAR[n]!.e ?? 0)), E = names.map((n, i) => { const p = CAR[n]!, c = base[i]!, k = p.ei ?? 0; return new THREE.Vector4(c.r * k, c.g * k, c.b * k, p.m ?? 0); }), D = names.map((n) => CAR[n]!.dirt ?? 0);
+  const body = patch(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.35 }), "car", (s) => {
+    Object.assign(s.uniforms, { uCarC: { value: C }, uCarE: { value: E }, uCarD: { value: D } });
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vOP;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvOP=position;");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vOP; uniform sampler2D uNoise; uniform float uGrime,uBlood;")
-      .replace("#include <color_fragment>", `#include <color_fragment>
-        vec2 du=vec2(vOP.z+vOP.x*.6,vOP.y*1.1); float dn=texture2D(uNoise,du*.45).r*.6+texture2D(uNoise,du*1.9).b*.4; float mud=smoothstep(.35,.75,dn+(.75-vOP.y)*.55-.12+uGrime*.2);
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.055,.044,.032),mud*.85); float bl=smoothstep(.60,.64,texture2D(uNoise,du*.8+vOP.x).g*.55+texture2D(uNoise,du*3.1).a*.45+(vOP.z*.10+.02)+uBlood*.16-.12)*step(.01,uBlood); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.10,.004,.004),bl*.92);`)
-      .replace("#include <roughnessmap_fragment>", "float roughnessFactor=mix(mix(roughness,.85,mud),.18,bl);");
-  };
-  const std = (o: THREE.MeshStandardMaterialParameters) => lit(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1, ...o }));
-  const make: Record<string, () => THREE.Material> = {
-    paint: () => patch(new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x65764c, roughness: 0.27, metalness: 0.2, envMapIntensity: 1.7 }), "carpaint", dirt),
-    trim: () => patch(std({ color: 0x141516, roughness: 0.62 }), "cartrim", dirt), steel: () => patch(std({ color: 0x3a3c3f, roughness: 0.38, metalness: 0.75 }), "carsteel", dirt),
-    chrome: () => std({ color: 0xaeb2b6, roughness: 0.16, metalness: 1 }), glass: () => std({ color: 0x0c1112, roughness: 0.03, transparent: true, opacity: 0.62, envMapIntensity: 2.2, side: THREE.DoubleSide }),
-    lamp: () => std({ color: 0xd8dcd8, roughness: 0.1, emissive: 0xfff0d0, emissiveIntensity: 7 }), tail: () => std({ color: 0x5a0605, roughness: 0.2, emissive: 0xff1208, emissiveIntensity: 1.6 }), amber: () => std({ color: 0xa04a08, roughness: 0.2, emissive: 0xff7a10, emissiveIntensity: 0.25 }),
-    tire: () => patch(std({ color: 0x131314, roughness: 0.78 }), "carsteel", dirt), fabric: () => std({ color: 0x3a3026, roughness: 0.95 }), canvas: () => patch(std({ color: 0x5a4d32, roughness: 0.95 }), "cartrim", dirt), red: () => patch(std({ color: 0x7a1410, roughness: 0.45 }), "cartrim", dirt),
-    led: () => std({ color: 0xffffff, roughness: 0.2, emissive: 0xdfeaff, emissiveIntensity: 1.2 }), plate: () => patch(std({ color: 0xb8b8b0, roughness: 0.5 }), "cartrim", dirt), dark: () => std({ color: 0x0c0c0d, roughness: 0.75 }),
-  };
-  return names.map((n) => { const m = make[n]!(); m.name = n; return m; });
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nvarying vec3 vOP; uniform sampler2D uNoise; uniform float uGrime,uBlood; uniform vec4 uCarC[${names.length}],uCarE[${names.length}]; uniform float uCarD[${names.length}];`)
+      .replace("#include <color_fragment>", `int mi=int(vColor.a*255.+.5); vec4 cc=uCarC[mi],ce=uCarE[mi]; float cd=uCarD[mi]; diffuseColor.rgb=cc.rgb*vColor.rgb;
+        vec2 du=vec2(vOP.z+vOP.x*.6,vOP.y*1.1); float dn=texture2D(uNoise,du*.45).r*.6+texture2D(uNoise,du*1.9).b*.4; float mud=smoothstep(.35,.75,dn+(.75-vOP.y)*.55-.12+uGrime*.2)*cd;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.055,.044,.032),mud*.85); float bl=smoothstep(.60,.64,texture2D(uNoise,du*.8+vOP.x).g*.55+texture2D(uNoise,du*3.1).a*.45+(vOP.z*.10+.02)+uBlood*.16-.12)*step(.01,uBlood)*cd; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.10,.004,.004),bl*.92);`)
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor=mix(mix(cc.a,.85,mud),.18,bl);").replace("#include <metalnessmap_fragment>", "float metalnessFactor=ce.a*(1.-mud);").replace("#include <emissivemap_fragment>", "totalEmissiveRadiance+=ce.rgb;");
+  }) as THREE.MeshStandardMaterial;
+  const glass = lit(new THREE.MeshStandardMaterial({ color: 0x0c1112, roughness: 0.03, transparent: true, opacity: 0.62, envMapIntensity: 2.2, side: THREE.DoubleSide }));
+  return { body, glass, glow: (n: string, k: number) => { const i = names.indexOf(n), c = base[i]!; E[i]!.set(c.r * k, c.g * k, c.b * k, E[i]!.w); } };
 }

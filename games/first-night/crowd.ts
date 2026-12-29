@@ -2,7 +2,7 @@
 // Poses are computed on the CPU for a 17-bone rig and sent as a bone texture.
 import * as THREE from "three";
 import { peopleMeta } from "./assets";
-import { CURB, SW, VIEW, blockOnWay, blockRect, wayTo, collide, colOf, groundY, rayWall, rowOf, seen, shadowOnly, xStreet, xWidth, zStreet, zWidth } from "./city";
+import { CURB, SW, VIEW, blockOnWay, blockRect, wayTo, collide, colOf, groundY, mover, rayWall, rowOf, seen, shadowOnly, xStreet, xWidth, zStreet, zWidth } from "./city";
 import { U } from "./materials";
 import { angDiff, clamp, damp, hash, lerp, pick, rng, smooth } from "./util";
 
@@ -66,7 +66,7 @@ export class Crowd {
     };
     // near bodies use the full mesh, but cast the shadow of the light one
     const put = (g: THREE.BufferGeometry, [m, d]: [THREE.Material, THREE.Material], shadow: boolean) => { const o = new THREE.Mesh(g, m); o.customDepthMaterial = d; o.frustumCulled = false; o.castShadow = shadow; o.receiveShadow = true; scene.add(o); return o; };
-    chars.forEach(([name], b) => { const n = make(b); this.near.push(put(geo(name), n, false)); const c = put(geo(`${name}:far`), n, true); shadowOnly(c); this.cast.push(c); this.far.push(put(geo(`${name}:far`), make(b), true)); });
+    chars.forEach(([name], b) => { const n = make(b); this.near.push(put(geo(name), n, false)); const c = put(geo(`${name}:far`), n, true); shadowOnly(c, true); this.cast.push(c); const f = put(geo(`${name}:far`), make(b), true); mover(f); this.far.push(f); });
   }
   sex(a: Agent) { return this.sexes[a.body]!; }
   private palette(a: Agent) {

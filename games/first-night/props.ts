@@ -1,7 +1,7 @@
 // Loose street objects: bins, bags, boxes, leaves, abandoned cars, street lamps.
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { collide, groundY, seen, type Chunk, type Lamp } from "./city";
+import { collide, groundY, mover, seen, type Chunk, type Lamp } from "./city";
 import type { CarBody } from "./crowd";
 import { U, lit, patch } from "./materials";
 import { clamp, damp, rng, smooth } from "./util";
@@ -53,14 +53,14 @@ function saloon(): { body: THREE.BufferGeometry; trim: THREE.BufferGeometry } {
 }
 
 /** Uploads only the instances in use. */
-function send(m: THREE.InstancedMesh) { for (const [a, k] of [[m.instanceMatrix, 16], [m.instanceColor, 3]] as const) if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, m.count) * k); a.needsUpdate = true; } }
+function send(m: THREE.InstancedMesh) { m.visible = m.count > 0; if (!m.visible) return; for (const [a, k] of [[m.instanceMatrix, 16], [m.instanceColor, 3]] as const) if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, m.count) * k); a.needsUpdate = true; } }
 const NL = 420, MAXL = 220, dummy = new THREE.Object3D(), mtx = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), tq = new THREE.Quaternion(), tv = new THREE.Vector3();
 export class Props {
   private defs = shapes(); private mesh: Record<string, THREE.InstancedMesh> = {}; bodies: Body[] = []; wrecks: Wreck[] = []; lamps: LampState[] = []; private known = new Set<Chunk>(); private felled = new Map<string, LampState>();
   private lp: THREE.InstancedMesh; private lh: THREE.InstancedMesh; private wb: THREE.InstancedMesh; private wt: THREE.InstancedMesh;
   private leaf: THREE.InstancedMesh; private L = { p: new Float32Array(NL * 3), v: new Float32Array(NL * 3), r: new Float32Array(NL * 3), w: new Float32Array(NL * 3), s: new Float32Array(NL), awake: new Float32Array(NL) };
   constructor(scene: THREE.Scene, private ev: PropEvents) {
-    const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number, shadow = true) => { const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.castShadow = shadow; o.receiveShadow = true; scene.add(o); return o; };
+    const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number, shadow = true) => { const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.castShadow = shadow; o.receiveShadow = true; if (shadow) mover(o); scene.add(o); return o; };
     for (const [k, d] of Object.entries(this.defs)) { const m = lit(new THREE.MeshLambertMaterial({ vertexColors: true, side: k === "cone" ? THREE.DoubleSide : THREE.FrontSide })); this.mesh[k] = inst(d.g, m, d.n, d.m >= 1); this.mesh[k]!.setColorAt(0, new THREE.Color()); }
     const mt = lit(new THREE.MeshLambertMaterial({ vertexColors: true })), c: C = [0.1, 0.12, 0.12];
     const pole = mergeGeometries([cyl(0.09, 0.12, 0.7, c, T(0, 0.35, 0), 10), cyl(0.045, 0.07, 4.6, c, T(0, 3, 0), 10), cyl(0.11, 0.11, 0.04, c, T(0, 0.72, 0), 10), cyl(0.03, 0.035, 1.1, c, T(0, 5.25, 0.5, 1.25), 8), box(0.24, 0.1, 0.55, c, T(0, 5.38, 1.12, -0.08)), cyl(0.07, 0.07, 0.03, c, T(0, 4.5, 0), 10)])!;
@@ -73,11 +73,13 @@ export class Props {
   }
   private n = NL;
   quality(leaves: number) { this.n = this.leaf.count = Math.min(NL, leaves); }
+  /** Soft contact shadows under heavy things. */
+  blobs(add: (x: number, z: number, yaw: number, w: number, l: number, k: number) => void) { for (const w of this.wrecks) if (seen(w.x, w.z, 6)) add(w.x, w.z, w.yaw, 2.3, 5, 0.75); for (const b of this.bodies) if (b.y < 0.9 && this.defs[b.type]!.m > 3 && seen(b.x, b.z, 2)) add(b.x, b.z, 0, 1.1, 1.1, 0.6); }
   clear() { this.bodies = []; this.wrecks = []; this.lamps = []; this.known.clear(); this.felled.clear(); for (let i = 0; i < NL; i++) this.L.p[i * 3 + 1] = -99; }
   sync(chunks: Map<string, Chunk>, cx: number, cz: number) {
     const live = new Set(chunks.values()); this.bodies = this.bodies.filter((b) => live.has(b.chunk)); this.wrecks = this.wrecks.filter((w) => live.has(w.chunk));
     for (const c of live) if (!this.known.has(c)) {
-      for (const s of c.spawns) { const q = { x: s.x, z: s.z }; collide(q, 0.32); if (Math.hypot(q.x - cx, q.z - cz) < 5) continue; const e = this.defs[s.type]!.e, lay = s.type === "bottle" || s.type === "tin" || (s.type === "can" && s.seed > 0.7) || (s.type === "bin" && s.seed > 0.86), o = new THREE.Quaternion().setFromEuler(new THREE.Euler(lay ? Math.PI / 2 : 0, s.yaw, 0, "YXZ")); this.bodies.push({ type: s.type, x: q.x, y: groundY(q.x, q.z) + (lay ? e[2] : e[1]), z: q.z, q: o, vx: 0, vy: 0, vz: 0, w: new THREE.Vector3(), awake: false, chunk: c, cd: 0, col: s.type === "bin" ? new THREE.Color(...BIN[Math.floor(s.seed * 5)]!).multiplyScalar(1.9) : new THREE.Color(1, 1, 1).multiplyScalar(0.8 + s.seed * 0.4) }); }
+      for (const s of c.spawns) { const q = { x: s.x, z: s.z }; collide(q, 0.32); if (Math.hypot(q.x - cx, q.z - cz) < 8.5) continue; const e = this.defs[s.type]!.e, lay = s.type === "bottle" || s.type === "tin" || (s.type === "can" && s.seed > 0.7) || (s.type === "bin" && s.seed > 0.86), o = new THREE.Quaternion().setFromEuler(new THREE.Euler(lay ? Math.PI / 2 : 0, s.yaw, 0, "YXZ")); this.bodies.push({ type: s.type, x: q.x, y: groundY(q.x, q.z) + (lay ? e[2] : e[1]), z: q.z, q: o, vx: 0, vy: 0, vz: 0, w: new THREE.Vector3(), awake: false, chunk: c, cd: 0, col: s.type === "bin" ? new THREE.Color(...BIN[Math.floor(s.seed * 5)]!).multiplyScalar(1.9) : new THREE.Color(1, 1, 1).multiplyScalar(0.8 + s.seed * 0.4) }); }
       for (const s of c.cars) { if (Math.hypot(s.x - cx, s.z - cz) < 9) continue; const pal: C[] = [[0.32, 0.05, 0.04], [0.35, 0.36, 0.37], [0.05, 0.08, 0.16], [0.03, 0.03, 0.035], [0.5, 0.49, 0.45], [0.09, 0.17, 0.13], [0.42, 0.3, 0.08]]; this.wrecks.push({ x: s.x, z: s.z, yaw: s.yaw, vx: 0, vz: 0, w: 0, chunk: c, col: new THREE.Color(...pal[Math.floor(s.seed * 7)]!), cd: 0, roof: 0 }); }
     }
     this.known = live; this.lamps = []; for (const c of live) for (const l of c.lamps) { const f = this.felled.get(l.key); this.lamps.push(f ?? { l, a: 0, v: 0, fx: 0, fz: 0, down: false, on: l.seed < 0.1 ? 0 : 1 }); } if (this.lamps.length > MAXL) this.lamps.length = MAXL;
