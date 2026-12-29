@@ -28,7 +28,7 @@ func smoke(g: Node, dir: String) -> void:
 ## Frame generation is chosen when the engine starts, so each kind needs a run of its own.
 func generate(g: Node, dir: String, kind: String) -> void:
 	seed(5); Conf.preset("low"); Conf.v.up = kind; Conf.v.fg = kind; g.video.apply(g.city, g.crowd, g.props, g.fx, g.car); await _settle(g); g.start(); g.auto = [0.0, 1.0, 0.0]; await _frames(g, 60, 12); var r: Dictionary = g.video.up.get_info(); r.done = true
-	await _save(g, dir, "generate_" + kind); var f := FileAccess.open(dir + "/generate_%s.json" % kind, FileAccess.WRITE); f.store_string(JSON.stringify(r, "  ")); f.close(); g.get_tree().quit()
+	await _save(g, dir, "generate_" + kind); var f := FileAccess.open(dir + "/generate-%s.json" % kind, FileAccess.WRITE); f.store_string(JSON.stringify(r, "  ")); f.close(); g.get_tree().quit()
 
 func shots(g: Node, dir: String) -> void:
 	print("ready ", Time.get_ticks_msec())
