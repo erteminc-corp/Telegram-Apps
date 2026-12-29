@@ -51,7 +51,7 @@ void fragment() {
 		if (shop > .5) {
 			float row = fract(b.y * 6.), id = h2(vec2(floor(b.x * 34.), floor(b.y * 6.)) + k);
 			float rack = step(b.y, .52 + .16 * float(2 - i)) * step(.18, fract(b.x * 1.5 + h1(k)));
-			if (rack > .5) { float item = step(row, .25 + .6 * id) * step(.1, fract(b.x * 34.)); if (item > .5 || row > .93) { col = item > .5 ? mix(vec3(.75), vec3(h1(id * 9.), h1(id * 17.), h1(id * 29.)), .85) * .8 : vec3(.32, .30, .28); lum = .75 - .15 * float(i); } }
+			if (rack > .5) { float item = step(row, .25 + .6 * id) * step(.1, fract(b.x * 34.)); if (item > .5 || row > .93) { col = item > .5 ? mix(vec3(.75), vec3(h1(id * 9.), h1(id * 17.), h1(id * 29.)), .45) * .72 : vec3(.32, .30, .28); lum = .75 - .15 * float(i); } }
 		} else {
 			float cx = h1(k), hw = .10 + .16 * h1(k + 2.), hh = .20 + .34 * h1(k + 4.);
 			if (abs(b.x - cx) < hw && b.y < hh) { col = vec3(.20, .13, .09) * (.6 + h1(k + 6.)); lum = .5; }

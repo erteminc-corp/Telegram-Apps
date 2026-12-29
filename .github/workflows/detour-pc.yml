@@ -29,8 +29,10 @@ jobs:
       - id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: template
-          key: detour-template-${{ hashFiles('pc/detour/engine/**') }}
+          path: |
+            template
+            symbols
+          key: detour-template-2-${{ hashFiles('pc/detour/engine/**') }}
 
       - name: Compiler
         if: steps.cache.outputs.cache-hit != 'true'
@@ -54,6 +56,8 @@ jobs:
           pc/detour/engine/build_windows.sh "$RUNNER_TEMP/godot"
           mkdir -p template/licenses
           cp "$RUNNER_TEMP"/godot/bin/godot.windows.template_release.x86_64.exe template/Detour.exe
+          mkdir -p symbols
+          x86_64-w64-mingw32-nm -nC "$RUNNER_TEMP/godot/bin/godot.windows.template_release.x86_64.exe" | gzip > symbols/Detour.sym.gz
           x86_64-w64-mingw32-strip template/Detour.exe
           sdk=$(find "$RUNNER_TEMP/godot/bin/build_deps/agility_sdk" -type d -path '*bin/x64' | head -1)
           mkdir -p template/x86_64
@@ -67,6 +71,12 @@ jobs:
           name: template
           path: template
           retention-days: 3
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: symbols
+          path: symbols
+          retention-days: 30
 
   package:
     needs: engine
@@ -106,9 +116,14 @@ jobs:
           name: Detour-Windows
           path: Detour
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: symbols
+          path: symbols
+
       - name: Run the game on the software adapter
         shell: pwsh
-        run: pc/detour/build/smoke.ps1
+        run: pc/detour/build/smoke.ps1 -Symbols symbols/Detour.sym.gz
 
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
