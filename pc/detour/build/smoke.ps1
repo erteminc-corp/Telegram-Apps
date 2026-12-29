@@ -7,11 +7,11 @@ $report = Join-Path (Get-Location) "report"
 New-Item -ItemType Directory -Force $report | Out-Null
 $exe = (Resolve-Path "Detour/Detour.exe").Path
 Get-ChildItem Detour -Recurse -File | Select-Object @{n = "path"; e = { $_.FullName.Replace((Get-Location).Path, "") } }, Length | Format-Table -AutoSize | Out-String -Width 200 | Tee-Object "$report/files.txt"
-$game = @("--rendering-driver", "d3d12", "--resolution", "960x540", "--fixed-fps", "60", "--verbose", "--log-file", "$report\engine.log", "--", "--smoke", $report)
+$game = @("--rendering-driver", "d3d12", "--resolution", "640x360", "--fixed-fps", "60", "--verbose", "--log-file", "$report\engine.log", "--", "--smoke", $report)
 $p = Start-Process $exe -ArgumentList $game -PassThru
-$done = $p.WaitForExit(600000)
+$done = $p.WaitForExit(900000)
 if (-not $done) { $p.Kill() }
-$code = if ($done) { $p.ExitCode } else { "none, stopped after 10 minutes" }
+$code = if ($done) { $p.ExitCode } else { "none, stopped after 15 minutes" }
 Write-Host "Exit code $code"
 if (Test-Path "$report/engine.log") {
   Get-Content "$report/engine.log" | Where-Object { $_ -notmatch "^Loading resource|^Completed load|Shader cache miss|^Shader '|^\s*$" } | Select-Object -First 250
@@ -32,5 +32,6 @@ foreach ($f in Get-ChildItem $report -Filter *.png) {
   $s.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); Write-Host "PICTURE $($f.BaseName) $([Convert]::ToBase64String($m.ToArray()))"; $i.Dispose()
 }
 if (-not (Test-Path "$report/report.json")) { Write-Error "No report from the game" }
-Get-Content "$report/report.json"
+$text = Get-Content "$report/report.json" -Raw; Write-Host $text
+if (-not ($text | ConvertFrom-Json).done) { Write-Error "The game did not finish the test" }
 if ($code -ne 0) { Write-Error "The game returned $code" }

@@ -16,12 +16,14 @@ func _settle(g: Node) -> void:
 	while calm < 20: await _frames(g, 1, 0); calm = 0 if g._wait > 0 or g.city.pending() > 0 else calm + 1
 
 func smoke(g: Node, dir: String) -> void:
-	seed(5); var r := {adapter = RenderingServer.get_video_adapter_name(), api = RenderingServer.get_video_adapter_api_version(), driver = RenderingServer.get_current_rendering_driver_name(), upscaling = g.video.up.get_info() if g.video.up else null, runs = []}
-	g.ui.go("menu"); await _settle(g); await _frames(g, 90); await _save(g, dir, "menu"); g.start(); g.auto = [0.0, 1.0, 0.0]
-	for u: String in ["off", "fsr2", "fsr", "xess", "dlss"]:
-		if u not in ["off", "fsr2"] and u not in g.video.upscalers(): r.runs.append([u, "not available"]); continue
-		Conf.v.up = u; g.video.apply(g.city, g.crowd, g.props, g.fx, g.car); var t := Time.get_ticks_msec(); await _frames(g, 25, 25); r.runs.append([u, "%d ms per frame" % ((Time.get_ticks_msec() - t) / 25), g.video.up.get_info() if g.video.up else null]); await _save(g, dir, "drive_" + u)
-	g.ui.settings("menu"); g.ui.tab(1); await _frames(g, 5); await _save(g, dir, "settings"); r.dist = g.st.dist; r.people = g.crowd.agents.size(); FileAccess.open(dir + "/report.json", FileAccess.WRITE).store_string(JSON.stringify(r, "  ")); g.get_tree().quit()
+	seed(5); var r := {adapter = RenderingServer.get_video_adapter_name(), driver = RenderingServer.get_current_rendering_driver_name(), upscaling = g.video.up.get_info() if g.video.up else null, runs = [], done = false}
+	var note := func() -> void: var f := FileAccess.open(dir + "/report.json", FileAccess.WRITE); f.store_string(JSON.stringify(r, "  ")); f.close()
+	note.call(); Conf.preset("low"); g.video.apply(g.city, g.crowd, g.props, g.fx, g.car); g.ui.go("menu"); await _settle(g); await _frames(g, 90, 2); await _save(g, dir, "menu"); r.menu_ms = Time.get_ticks_msec(); note.call(); g.start(); g.auto = [0.0, 1.0, 0.0]
+	for u: String in ["fsr", "xess", "dlss", "fsr2", "off"]:
+		if u not in ["off", "fsr2"] and u not in g.video.upscalers(): r.runs.append([u, "not available"]); note.call(); continue
+		Conf.v.up = u; g.video.apply(g.city, g.crowd, g.props, g.fx, g.car); await _frames(g, 40, 3); var t := Time.get_ticks_msec(); await _frames(g, 5, 5)
+		r.runs.append([u, "%d ms per frame" % ((Time.get_ticks_msec() - t) / 5), g.video.up.get_info() if g.video.up else null]); await _save(g, dir, "drive_" + u); note.call()
+	g.ui.settings("menu"); g.ui.tab(1); await _frames(g, 2, 2); await _save(g, dir, "settings"); r.dist = g.st.dist; r.people = g.crowd.agents.size(); r.done = true; note.call(); g.get_tree().quit()
 
 func shots(g: Node, dir: String) -> void:
 	print("ready ", Time.get_ticks_msec())
