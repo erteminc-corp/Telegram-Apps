@@ -56,3 +56,6 @@ dt { color: var(--dim); } dd { margin: 0; text-align: right; font-weight: 600; f
 .speed b { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; } .speed span { margin-left: 6px; font-size: 14px; }
 @media (hover: hover) and (pointer: fine) { #steer::before, #knob, .pedals { opacity: .35; } }
 @media (orientation: landscape) and (max-height: 500px) { .screen { justify-content: center; } h1 { font-size: 72px; } h1 br { display: none; } .solid { justify-content: flex-start; } .speed { bottom: calc(var(--bot) + 40px); right: 200px; } }
+
+#fps { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(6px + env(safe-area-inset-bottom)); z-index: 9; font: 400 11px/1.2 Oswald, sans-serif; color: #cfd6e4; opacity: .7; pointer-events: none; white-space: nowrap; }
+#fps[hidden] { display: none; }

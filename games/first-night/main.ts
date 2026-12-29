@@ -2,10 +2,10 @@ import * as THREE from "three";
 import { haptic, storage, tg } from "../../shared/telegram";
 import { loadModels } from "./assets";
 import { Car, type Input } from "./car";
-import { City, collide, rayWall, setSeed, xStreet, zStreet } from "./city";
+import { City, VIEW, collide, dist, rayWall, setSeed, xStreet, zStreet } from "./city";
 import { Crowd, type Agent } from "./crowd";
 import { Effects } from "./fx";
-import { cityMaterials, skyMaterial, U } from "./materials";
+import { cityMaterials, skylineMaterial, U } from "./materials";
 import { Props } from "./props";
 import { Pipeline, QUALITY } from "./render";
 import { Sound } from "./sound";
@@ -14,7 +14,7 @@ import { angDiff, clamp, damp, lerp } from "./util";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 type Q = "auto" | keyof typeof QUALITY;
-const conf = { music: 70, sfx: 90, amb: 80, q: "auto" as Q, film: true, auto: false, best: 0 };
+const conf = { music: 70, sfx: 90, amb: 80, q: "auto" as Q, film: true, auto: false, best: 0, fps: false, level: -1 };
 const KEY = "first_night_v1"; const save = async () => { try { await storage.set(KEY, JSON.stringify(conf)); } catch { /* storage may be blocked */ } };
 type Mode = "menu" | "drive" | "pause" | "over";
 let mode: Mode = "menu";
@@ -32,19 +32,18 @@ async function boot() {
   try { const s = await storage.get(KEY); if (s) Object.assign(conf, JSON.parse(s)); } catch { /* first run */ }
   await Promise.race([Promise.all([document.fonts.load("600 74px Oswald", "АПТЕКА"), document.fonts.load("400 17px Oswald", "Їдь")]), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   const models = await loadModels();
-  const mobile = matchMedia("(pointer: coarse)").matches; const tier = (): keyof typeof QUALITY => (conf.q === "auto" ? autoTier : conf.q); let autoTier: keyof typeof QUALITY = mobile ? "medium" : "high", dyn = 1;
+  const mobile = matchMedia("(pointer: coarse)").matches; const tier = (): keyof typeof QUALITY => (conf.q === "auto" ? autoTier : conf.q); // automatic quality walks along this ladder and remembers where it stopped
+  const LADDER = [["high", 1], ["high", 0.8], ["medium", 1], ["medium", 0.82], ["low", 1], ["low", 0.82], ["low", 0.66]] as const; let level = conf.level >= 0 && conf.level < LADDER.length ? conf.level : mobile ? 2 : 0, autoTier: keyof typeof QUALITY = LADDER[level]![0], dyn = conf.q === "auto" ? LADDER[level]![1] as number : 1;
   const r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", stencil: false, depth: false }); r.toneMapping = THREE.NoToneMapping; r.outputColorSpace = THREE.LinearSRGBColorSpace; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.info.autoReset = true;
-  const pipe = new Pipeline(r, QUALITY[tier()]), scene = pipe.scene, cam = new THREE.PerspectiveCamera(60, 1, 0.12, 220); cam.rotation.order = "YXZ";
-  const { mats, road } = cityMaterials();
+  const pipe = new Pipeline(r, QUALITY[tier()]), scene = pipe.scene, cam = new THREE.PerspectiveCamera(60, 1, 0.12, 90); cam.rotation.order = "YXZ";
+  const { mats, road, shiny } = cityMaterials();
   // ---------- light ----------
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), skyMaterial()); sky.frustumCulled = false; sky.renderOrder = 5; scene.add(sky);
-  const es = new THREE.Scene(); es.add(new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), skyMaterial(true))); const pm = new THREE.PMREMGenerator(r); scene.environment = pm.fromScene(es, 0.01, 0.1, 100).texture; scene.environmentIntensity = 1;
+  const es = new THREE.Scene(); es.add(new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), skylineMaterial())); const pm = new THREE.PMREMGenerator(r), env = pm.fromScene(es, 0.01, 0.1, 100).texture; for (const m of shiny) m.envMap = env;
   const hemi = new THREE.HemisphereLight(0x8fa3cc, 0x3a2c22, 0.42); scene.add(hemi);
   const sun = new THREE.DirectionalLight(0x9db2e0, 0.5); sun.castShadow = true; scene.add(sun, sun.target); { const s = sun.shadow.camera; s.left = s.bottom = -34; s.right = s.top = 34; s.near = 1; s.far = 110; sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.05; }
   const head = new THREE.SpotLight(0xffecd0, 1300, 60, 0.62, 0.35, 1.35); head.castShadow = true; head.map = beam(); head.shadow.camera.near = 0.4; head.shadow.bias = -0.0008; head.shadow.normalBias = 0.03; scene.add(head, head.target);
-  const tail = new THREE.PointLight(0xff2010, 0, 7, 1.6), bounce = new THREE.PointLight(0xffe2c0, 0, 14, 1.4); scene.add(tail, bounce);
-  const pool: THREE.SpotLight[] = []; U.uLamps.value = Array.from({ length: 6 }, () => new THREE.Vector4());
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), road); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  U.uLamps.value = Array.from({ length: 6 }, () => new THREE.Vector4());
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), road); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.renderOrder = 1; scene.add(ground);
 
   const city = new City(scene, mats), car = new Car(models.car); scene.add(car.group); const fx = new Effects(pipe, scene); const wind = U.uWind.value;
   // ---------- game state ----------
@@ -67,11 +66,11 @@ async function boot() {
   fx.onThunder = (d, near) => sound.play("thunder", { delay: d, gain: 0.35 + near * 0.65, i: near > 0.5 ? [0, 1, 2][Math.floor(Math.random() * 3)]! : 3, rate: 0.85 + Math.random() * 0.25, bus: "amb", wet: 0.3 });
 
   // ---------- sizes and quality ----------
+  scene.traverse((o) => { const m = (o as THREE.Mesh).material; for (const k of Array.isArray(m) ? m : m ? [m] : []) if ((k as THREE.MeshStandardMaterial).isMeshStandardMaterial) (k as THREE.MeshStandardMaterial).envMap = env; });
   const applyQuality = () => {
     const q = QUALITY[tier()], w = innerWidth, h = innerHeight, k = Math.min(q.scale, devicePixelRatio || 1) * dyn; r.setPixelRatio(1); r.setSize(Math.round(w * k), Math.round(h * k), false); pipe.setup(Math.round(w * k), Math.round(h * k), q); pipe.film.value = conf.film ? 1 : 0;
-    cam.aspect = w / h; cam.fov = w < h ? 72 : 54; cam.updateProjectionMatrix(); for (const s of [sun, head]) { const n = s === sun ? q.shadow : Math.min(1024, q.shadow); if (s.shadow.mapSize.x !== n) { s.shadow.mapSize.set(n, n); s.shadow.map?.dispose(); s.shadow.map = null; } }
-    while (pool.length > q.lights) { const l = pool.pop()!; scene.remove(l, l.target); l.dispose(); } while (pool.length < q.lights) { const l = new THREE.SpotLight(0xff9b4a, 0, 19, 1.22, 0.85, 1.25); pool.push(l); scene.add(l, l.target); }
-    crowd.max = q.crowd; fx.quality(q.lights, q.rain);
+    cam.aspect = w / h; cam.fov = w < h ? 72 : 54; cam.far = q.far * 1.08; U.uFar.value = VIEW.far = city.far = q.far; VIEW.lod = q.lod; VIEW.t = Math.tan((cam.fov * Math.PI) / 360) * cam.aspect * 1.12; cam.updateProjectionMatrix(); for (const s of [sun, head]) { const n = s === sun ? q.shadow : Math.min(1024, q.shadow); if (s.shadow.mapSize.x !== n) { s.shadow.mapSize.set(n, n); s.shadow.map?.dispose(); s.shadow.map = null; } }
+    U.uLampN.value = q.lights; for (let i = q.lights; i < 6; i++) U.uLamps.value[i]!.set(0, -50, 0, 0); crowd.max = q.crowd; fx.quality(q.lights, q.rain, q.parts); props.quality(q.leaves);
   };
   addEventListener("resize", applyQuality); applyQuality();
 
@@ -86,7 +85,7 @@ async function boot() {
   // ---------- screens ----------
   const show = (id: string | null) => { for (const s of ["menu", "paused", "over", "settings", "credits"]) $(s).hidden = s !== id; $("hud").hidden = !(mode === "drive" && id === null); };
   const base = () => (mode === "pause" ? "paused" : mode === "over" ? "over" : "menu"); const best = () => { $("best").textContent = conf.best ? `Рекорд: ${conf.best}` : ""; };
-  const reset = () => { const s = (Math.random() * 1e6) | 0; setSeed(s); city.clear(); props.clear(); crowd.clear(); fx.clear(); const z = zStreet(0) + 24; car.reset(xStreet(0, 0), z, 0); { const p = { x: car.x, z: car.z }; collide(p, 1.2); car.x = p.x; } for (let k = 0; k < 30; k++) city.update(car.x, car.z, 1); Object.assign(st, { hp: 100, score: 0, dist: 0, kills: 0, civ: 0, t: 0, hurt: 0, safe: 0, shake: 0, lastVer: -1, slow: 1 }); U.uBlood.value = 0; crowd.heat = 0; crowd.populate(car, 16, 60); camReady = false; };
+  const reset = () => { const s = (Math.random() * 1e6) | 0; setSeed(s); city.clear(); props.clear(); crowd.clear(); fx.clear(); const z = zStreet(0) + 24; car.reset(xStreet(0, 0), z, 0); { const p = { x: car.x, z: car.z }; collide(p, 1.2); car.x = p.x; } for (let k = 0; k < 40; k++) city.update(car.x, car.z, 1e4); reveal = 1e9; Object.assign(VIEW, { x: car.x, z: car.z, fx: 0, fz: 1 }); Object.assign(st, { hp: 100, score: 0, dist: 0, kills: 0, civ: 0, t: 0, hurt: 0, safe: 0, shake: 0, lastVer: -1, slow: 1 }); U.uBlood.value = 0; crowd.heat = 0; crowd.populate(car, 14, 60); camReady = false; };
   const start = () => { void sound.start(); if (st.t > 0) reset(); mode = "drive"; st.near = 1; show(null); guard(true); toast(mobile ? "Ліворуч кермо, праворуч газ" : "WASD або стрілки"); toastT = 3.2; if (Math.random() < 0.9) setTimeout(() => sound.play("boom", { gain: 0.6, bus: "amb" }), 200); };
   const pause = () => { if (mode !== "drive") return; mode = "pause"; keys.clear(); show("paused"); sound.muffled = 1; }, resume = () => { mode = "drive"; show(null); sound.muffled = 0; };
   const finish = () => { mode = "over"; guard(false); haptic.notify("error"); sound.play("crash", { gain: 1 }); const rec = st.score > conf.best; if (rec) { conf.best = Math.floor(st.score); void save(); } $("stats").innerHTML = [["Рахунок", Math.floor(st.score) + (rec ? ", рекорд" : "")], ["Відстань", `${Math.floor(st.dist)} м`], ["Збито зомбі", st.kills], ["Постраждало людей", st.civ]].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join(""); setTimeout(() => { if (mode === "over") show("over"); }, 1400); $("hud").hidden = true; best(); };
@@ -94,22 +93,25 @@ async function boot() {
   $("play").onclick = start; $("again").onclick = () => { reset(); st.t = 0; start(); }; $("home").onclick = toMenu; $("quit").onclick = toMenu; $("resume").onclick = resume; $("pause").onclick = pause;
   document.querySelectorAll<HTMLElement>("[data-open]").forEach((b) => (b.onclick = () => { void sound.start(); show(b.dataset.open!); })); document.querySelector<HTMLElement>("[data-back]")!.onclick = () => show("settings"); $("done").onclick = () => { void save(); show(base()); };
   for (const k of ["music", "sfx", "amb"] as const) { const e = $<HTMLInputElement>(`v-${k}`); e.value = String(conf[k]); const f = () => { conf[k] = +e.value; sound.set(k, (conf[k] / 100) ** 1.5 * 1.15); }; f(); e.oninput = f; e.onchange = () => { void save(); if (k === "sfx") sound.play("womanScream", { gain: 0.6 }); }; }
-  for (const [v, n] of [["auto", "Авто"], ["low", "Легка"], ["medium", "Середня"], ["high", "Висока"]] as const) { const l = document.createElement("label"), i = document.createElement("input"); i.type = "radio"; i.name = "q"; i.checked = conf.q === v; i.onchange = () => { conf.q = v; dyn = 1; void save(); applyQuality(); }; l.append(i, n); $("q").append(l); }
-  { const f = $<HTMLInputElement>("film"), a = $<HTMLInputElement>("auto"); f.checked = conf.film; a.checked = conf.auto; f.onchange = () => { conf.film = f.checked; pipe.film.value = f.checked ? 1 : 0; void save(); }; a.onchange = () => { conf.auto = a.checked; void save(); }; }
+  for (const [v, n] of [["auto", "Авто"], ["low", "Легка"], ["medium", "Середня"], ["high", "Висока"]] as const) { const l = document.createElement("label"), i = document.createElement("input"); i.type = "radio"; i.name = "q"; i.checked = conf.q === v; i.onchange = () => { conf.q = v; dyn = v === "auto" ? LADDER[level]![1] : 1; void save(); applyQuality(); }; l.append(i, n); $("q").append(l); }
+  { const f = $<HTMLInputElement>("film"), a = $<HTMLInputElement>("auto"), s = $<HTMLInputElement>("showfps"), sf = () => { $("fps").hidden = !conf.fps; }; s.checked = conf.fps; sf(); s.onchange = () => { conf.fps = s.checked; sf(); void save(); }; f.checked = conf.film; a.checked = conf.auto; f.onchange = () => { conf.film = f.checked; pipe.film.value = f.checked ? 1 : 0; void save(); }; a.onchange = () => { conf.auto = a.checked; void save(); }; }
   document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); sound.suspend(document.hidden); last = 0; });
 
   // ---------- frame ----------
   let camReady = false, camYaw = 0, last = 0, acc = 0, frames = 0; const cp = new THREE.Vector3(), ct = new THREE.Vector3(), hp3 = new THREE.Vector3();
-  const lit = () => { // nearest street lamps feed a small pool of real lights
-    const fx_ = Math.sin(camYaw), fz_ = Math.cos(camYaw), px = cam.position.x + fx_ * 13, pz = cam.position.z + fz_ * 13, c: [number, number, number, number, number][] = [];
-    for (const s of props.lamps) { const k = props.head(s, hp3); const d = Math.hypot(hp3.x - px, hp3.z - pz); if (d < 60) c.push([d, hp3.x, hp3.y, hp3.z, k]); } c.sort((a, b) => a[0] - b[0]); const edge = c[pool.length]?.[0] ?? 60;
-    pool.forEach((l, i) => { const v = U.uLamps.value[i]!, q = c[i]; if (!q) { l.intensity = 0; v.set(0, -50, 0, 0); return; } const w = q[4] * clamp((edge - q[0]) / 4, 0, 1); l.position.set(q[1], q[2], q[3]); l.target.position.set(q[1], 0, q[3]); l.intensity = 72 * w; v.set(q[1], q[2], q[3], w); });
+  const lampList: [number, number, number, number, number][] = [], v3 = new THREE.Vector3();
+  const lamps = () => { // the nearest street lamps light the scene
+    const n = pipe.q.lights, px = cam.position.x + VIEW.fx * 13, pz = cam.position.z + VIEW.fz * 13, c = lampList, M = cam.matrixWorldInverse; c.length = 0;
+    for (const s of props.lamps) { const dx = s.l.x - px, dz = s.l.z - pz; if (dx * dx + dz * dz > 1700) continue; const k = props.head(s, hp3); c.push([Math.hypot(hp3.x - px, hp3.z - pz), hp3.x, hp3.y, hp3.z, k]); } c.sort((a, b) => a[0] - b[0]); const edge = c[n]?.[0] ?? 40;
+    for (let i = 0; i < n; i++) { const v = U.uLamps.value[i]!, w = U.uLampV.value[i]!, q = c[i]; if (!q) { v.set(0, -50, 0, 0); w.w = 0; continue; } const k = q[4] * clamp((edge - q[0]) / 4, 0, 1); v.set(q[1], q[2], q[3], k); v3.set(q[1], q[2], q[3]).applyMatrix4(M); w.set(v3.x, v3.y, v3.z, 72 * k); }
+    U.uDownV.value.set(0, -1, 0).transformDirection(M);
   };
-  let tickN = 0;
+  const point = (i: number, p: THREE.Vector3, k: number) => { v3.copy(p).applyMatrix4(cam.matrixWorldInverse); U.uPtV.value[i]!.set(v3.x, v3.y, v3.z, k); };
+  let reveal = 0;
   const step = (dt: number) => {
     const live = mode === "drive", inp: Input = live ? read() : mode === "over" ? { steer: 0, gas: 0, brake: car.speed > 0.7 ? 0.4 : 0 } : { steer: 0, gas: 0, brake: 0 }; const ox = car.x, oz = car.z;
     if (mode !== "menu") { car.update(dt, inp); st.t += dt; } else car.update(dt, inp);
-    if (++tickN % 4 === 0) city.update(car.x, car.z, 1, car.vx * 1.5, car.vz * 1.5); if (city.version !== st.lastVer) { st.lastVer = city.version; props.sync(city.chunks, car.x, car.z); }
+    city.update(car.x, car.z, 1.6, car.vx * 1.5, car.vz * 1.5); if (city.version !== st.lastVer) { st.lastVer = city.version; props.sync(city.chunks, car.x, car.z); }
     const k = 1 + 0.4 * Math.sin(U.uTime.value * 0.31); wind.set(0.9 * k, 0.45 * k + 0.3 * Math.sin(U.uTime.value * 0.17));
     props.update(dt, car, cam.position, wind, (q) => car.shove(q), (x, z) => { car.x += x; car.z += z; }); crowd.update(dt, car, mode !== "menu"); crowd.populate(car, 34, 1);
     if (live) { const d = Math.hypot(car.x - ox, car.z - oz); if (d < 3) { st.dist += d; st.score += d * 0.4; } crowd.heat = clamp(st.t / 240, 0, 1); st.safe += dt; if (st.safe > 6 && st.hp < 100) st.hp = Math.min(100, st.hp + dt * 1.1); U.uBlood.value *= Math.exp(-dt * 0.006 * U.uRain.value); st.crow -= dt; if (st.crow < 0) { st.crow = 25 + Math.random() * 40; sound.play("crow", { gain: 0.5, x: car.x + 20 - Math.random() * 40, z: car.z + 25 }); } }
@@ -121,30 +123,34 @@ async function boot() {
     const sp = clamp(Math.abs(car.speed) / 20, 0, 1), menu = mode === "menu"; st.shake = Math.max(0, st.shake - dt * 2.2);
     if (menu) { const a = car.yaw + Math.PI + 2.55 + Math.sin(U.uTime.value * 0.11) * 0.35, d = cam.aspect < 1 ? 6.9 : 6, q = Math.min(d, rayWall(car.x, car.z, Math.sin(a), Math.cos(a), d + 1) - 0.5); cp.set(car.x + Math.sin(a) * q, 1.05, car.z + Math.cos(a) * q); ct.set(car.x, cam.aspect < 1 ? 0.35 : 0.9, car.z); if (cam.aspect >= 1) { ct.x += Math.cos(a) * -1.6; ct.z += Math.sin(a) * 1.6; } camYaw = a + Math.PI; cam.position.copy(cp); camReady = false; }
     else {
-      const back = car.speed < -1.5; if (!camReady) { camYaw = car.yaw; camReady = true; } camYaw += angDiff(car.yaw, camYaw) * (1 - Math.exp(-(back ? 2 : 4.2) * dt)); const d = (cam.aspect < 1 ? 6.6 : 5.9) + sp * 1.1, bx = -Math.sin(camYaw), bz = -Math.cos(camYaw), w = Math.min(d, rayWall(car.x, car.z, bx, bz, d + 1) - 0.4), h = 2.35 + sp * 0.15 + (d - w) * 0.42; const p = { x: car.x + bx * w, z: car.z + bz * w }; collide(p, 0.35); cp.set(p.x, h, p.z);
+      const back = car.speed < -1.5; if (!camReady) { camYaw = car.yaw; camReady = true; } camYaw += angDiff(car.yaw, camYaw) * (1 - Math.exp(-(back ? 2 : 4.2) * dt)); const d = (cam.aspect < 1 ? 6.6 : 5.9) + sp * 1.1, bx = -Math.sin(camYaw), bz = -Math.cos(camYaw), w = Math.min(d, rayWall(car.x, car.z, bx, bz, d + 1) - 0.4), h = 3.0 + sp * 0.2 + (d - w) * 0.42; const p = { x: car.x + bx * w, z: car.z + bz * w }; collide(p, 0.35); cp.set(p.x, h, p.z);
       if (st.near > 0) { st.near = Math.max(0, st.near - dt * 0.8); const e = st.near ** 2 * (3 - 2 * st.near); cam.position.lerp(cp, 1 - e * 0.985); } else cam.position.set(cp.x, damp(cam.position.y, cp.y, 6, dt), cp.z); ct.set(car.x - bx * (3.2 + sp * 2), cam.aspect < 1 ? 1.0 : 1.25, car.z - bz * (3.2 + sp * 2));
       const s = st.shake ** 2 * 0.16 + sp * sp * 0.006, t = U.uTime.value * 34; cam.position.x += Math.sin(t) * s; cam.position.y += Math.sin(t * 1.31 + 2) * s; ct.y += Math.sin(t * 0.9) * s * 1.5;
     }
-    cam.lookAt(ct); cam.updateMatrixWorld();
+    cam.lookAt(ct); cam.updateMatrixWorld(); VIEW.x = cam.position.x; VIEW.z = cam.position.z; const l = Math.hypot(ct.x - cam.position.x, ct.z - cam.position.z) || 1; VIEW.fx = (ct.x - cam.position.x) / l; VIEW.fz = (ct.z - cam.position.z) / l;
   };
   const draw = (dt: number) => {
-    U.uTime.value = (U.uTime.value + dt) % 3600; camera(dt);
+    U.uTime.value = (U.uTime.value + dt) % 3600; camera(dt); crowd.pose();
     // lights
     const o = 1 / 1.4, sx = Math.round(car.x + Math.sin(camYaw) * 12), sz = Math.round(car.z + Math.cos(camYaw) * 12); sun.target.position.set(sx, 0, sz); sun.position.set(sx + 26 * o, 62 * o, sz + 34 * o); sun.intensity = 0.5 + U.uFlash.value * 7; hemi.intensity = 0.42 + U.uFlash.value * 1.6;
     const on = mode === "over" ? (Math.sin(U.uTime.value * 31) > 0.3 ? 0.5 : 0.1) : 1, p = car.at(0, 1.2, 2.4), f = car.at(0, 0.1, 13); head.position.copy(p); head.target.position.copy(f); head.intensity = 1300 * on; U.uHeadPos.value.copy(p); U.uHeadDir.value.set(f.x - p.x, f.y - p.y, f.z - p.z).normalize(); U.uHead.value = on; car.mat("lamp").emissiveIntensity = 7 * on;
-    const wd = rayWall(car.x, car.z, Math.sin(car.yaw), Math.cos(car.yaw), 34) - 2.4; bounce.position.copy(car.at(0, 1.3, 2.4 + Math.max(0.3, wd - 1.4))); bounce.intensity = (on * 6 * clamp(1 - wd / 32, 0, 1) * clamp(wd / 5, 0.15, 1)) / (1 + wd * 0.06); const tp = car.at(0, 0.42, -3.2); tail.position.copy(tp); tail.intensity = car.braking ? 6 : 1.1;
-    for (const c of city.chunks.values()) { const b = c.rect, d = Math.hypot(Math.max(b.x0 - cam.position.x, 0, cam.position.x - b.x1), Math.max(b.z0 - cam.position.z, 0, cam.position.z - b.z1)); for (const m of c.group.children as THREE.Mesh[]) { if (m.name === "metal") m.visible = d < 38; else if (m.name === "detail") m.castShadow = d < 12 && pipe.q.name === "high"; } }
-    lit(); fx.update(dt, cam.position, city.chunks.values(), wind, 1); ground.position.set(Math.round(car.x), 0, Math.round(car.z)); sky.position.copy(cam.position); st.hurt = Math.max(0, st.hurt - dt * 0.9); pipe.damage.value = st.hurt + (mode === "drive" && st.hp < 25 ? 0.18 + 0.1 * Math.sin(U.uTime.value * 6) : 0);
+    const wd = rayWall(car.x, car.z, Math.sin(car.yaw), Math.cos(car.yaw), 34) - 2.4; point(1, car.at(0, 1.3, 2.4 + Math.max(0.3, wd - 1.4)), (on * 6 * clamp(1 - wd / 32, 0, 1) * clamp(wd / 5, 0.15, 1)) / (1 + wd * 0.06)); point(0, car.at(0, 0.42, -3.2), car.braking ? 6 : 1.1);
+    let up = reveal || 2; reveal = 0; // new blocks reach the GPU a couple of meshes per frame, while the fog still hides them
+    for (const c of city.chunks.values()) { const d = dist(c.rect, cam.position.x, cam.position.z); for (const m of c.group.children as THREE.Mesh[]) { const n = m.name; m.visible = d < (n === "fine" ? 24 : n === "metal" ? 36 : n === "shadow" ? 36 : n === "paint" ? 40 : pipe.q.far); if (n === "detail") m.castShadow = d < 12 && pipe.q.name === "high"; if (m.visible && !m.userData.up) { if (up-- > 0) m.userData.up = 1; else m.visible = false; } } }
+    lamps(); fx.update(dt, cam.position, city.chunks.values(), wind, 1); ground.position.set(Math.round(car.x), 0, Math.round(car.z)); st.hurt = Math.max(0, st.hurt - dt * 0.9); pipe.damage.value = st.hurt + (mode === "drive" && st.hp < 25 ? 0.18 + 0.1 * Math.sin(U.uTime.value * 6) : 0);
     pipe.render(cam);
   };
   const hud = (dt: number) => { $("score").textContent = String(Math.floor(st.score)); $("dist").textContent = `${Math.floor(st.dist)} м`; $("speed").textContent = String(Math.round(Math.abs(car.speed) * 3.6)); $("hp").style.transform = `scaleX(${clamp(st.hp / 100, 0, 1)})`; $("hp").parentElement!.classList.toggle("low", st.hp < 30); if (toastT > 0 && (toastT -= dt) <= 0) $("toast").classList.remove("on"); };
-  let slow = 0, fast = 0;
-  const adapt = (ms: number) => { // keep it smooth: lower resolution first, then the whole tier
-    if (conf.q !== "auto" || document.hidden) return; slow = ms > 23 ? slow + ms : Math.max(0, slow - ms * 0.5); fast = ms < 17.5 ? fast + ms : 0;
-    if (slow > 1500) { slow = 0; if (dyn > 0.7) dyn *= 0.86; else if (autoTier === "high") { autoTier = "medium"; dyn = 1; } else if (autoTier === "medium") { autoTier = "low"; dyn = 1; } else return; applyQuality(); } else if (fast > 14000 && dyn < 1) { fast = 0; dyn = Math.min(1, dyn / 0.92); applyQuality(); }
+  let sum = 0, cnt = 0, skip = 40, before = 0, calm = 0, cap = 19.5, ceil = 0, shown = 0;
+  const go = (l: number) => { level = clamp(l, 0, LADDER.length - 1); const t = LADDER[level]!, full = t[0] !== autoTier; autoTier = t[0]; dyn = t[1]; skip = full ? 45 : 12; conf.level = level; void save(); applyQuality(); };
+  const adapt = (ms: number) => { // measures short windows and moves along the ladder
+    if (skip > 0) { skip--; return; } sum += ms; if (++cnt < 40) return; const avg = sum / cnt; sum = cnt = 0; shown = avg;
+    if (conf.q !== "auto") return;
+    if (before && Math.abs(avg - before) < 1.2 && Math.abs(avg - 33.3) < 1.5 && cap < 30) { cap = 36; before = 0; go(level - 2); return; } // the phone itself holds 30 fps (low power mode): dropping quality is pointless
+    if (avg > cap && level < LADDER.length - 1) { calm = 0; ceil = Math.max(ceil, level + 1); before = avg; go(level + (avg > 28 ? 2 : 1)); } else { before = 0; calm = avg < 17.6 ? calm + 1 : 0; if (calm > 24 && level > ceil && level > (mobile ? 2 : 0)) { calm = 0; go(level - 1); } }
   };
   const tick = (now: number) => {
-    requestAnimationFrame(tick); if (!last) { last = now; return; } const raw = now - last; last = now; const dt = Math.min(raw / 1000, 0.05); frames++; if (frames > 40 && raw < 400) adapt(raw);
+    requestAnimationFrame(tick); if (!last) { last = now; return; } const raw = now - last; last = now; const dt = Math.min(raw / 1000, 0.05); frames++; if (raw < 250 && mode !== "pause" && !document.hidden) adapt(raw); if (conf.fps && frames % 30 === 0) $("fps").textContent = `${Math.round(1000 / (shown || raw))} к/с, ${r.domElement.width}×${r.domElement.height}, ${{ low: "легка", medium: "середня", high: "висока" }[pipe.q.name as "low"]}`;
     if (mode === "pause") { if (frames % 3) return; draw(0.0001); } else { const s = mode === "over" ? 0.35 : 1, n = dt > 0.026 ? 2 : 1; for (let i = 0; i < n; i++) step((dt * s) / n); draw(dt * s); hud(dt); }
     sound.listener(cam.position.x, cam.position.z, camYaw); sound.frame({ rpm: car.rpm, gas: car.gas, speed: car.speed, slip: car.slip, rain: U.uRain.value, wind: 0.5 + 0.4 * Math.sin(U.uTime.value * 0.31), panic: lerp(0.75, 0.4, crowd.heat), alive: mode === "over" ? 0.25 : 1, menu: mode === "menu" });
   };

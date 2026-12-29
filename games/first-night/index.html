@@ -10,6 +10,7 @@
   </head>
   <body>
     <canvas id="view"></canvas>
+    <div id="fps" hidden></div>
     <div id="hud" hidden>
       <div class="top"><div class="score"><b id="score">0</b><span id="dist">0 м</span></div><button id="pause" aria-label="Пауза"><i></i><i></i></button></div>
       <div class="hp" role="meter" aria-label="Стан машини"><i id="hp"></i></div>
@@ -35,6 +36,7 @@
       <fieldset id="q"><legend>Графіка</legend></fieldset>
       <label class="check"><input type="checkbox" id="film" />Ефект плівки й зернистість</label>
       <label class="check"><input type="checkbox" id="auto" />Автогаз: машина їде сама, ти кермуєш</label>
+      <label class="check"><input type="checkbox" id="showfps" />Показувати кадри за секунду</label>
       <button class="go" id="done">Готово</button>
       <button class="link" data-open="credits">Автори звуків і моделей</button>
     </section>

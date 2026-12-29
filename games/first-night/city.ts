@@ -12,16 +12,19 @@ export interface Spawn { x: number; z: number; type: string; yaw: number; seed: 
 export interface Chunk { i: number; j: number; rect: Rect; group: THREE.Group; emitters: Emitter[]; lamps: Lamp[]; spawns: Spawn[]; cars: Spawn[]; geos: THREE.BufferGeometry[] }
 
 let SEED = 1;
-export const setSeed = (s: number) => { SEED = s; };
-export const zStreet = (j: number) => j * ROW + (hash(j, 0, 1, SEED) - 0.5) * 9;
+const rects = new Map<number, Rect>(), zs = new Map<number, number>(), xs = new Map<number, number>();
+export const setSeed = (s: number) => { SEED = s; rects.clear(); zs.clear(); xs.clear(); };
+const memo = <T>(m: Map<number, T>, k: number, f: () => T): T => { let v = m.get(k); if (v === undefined) { if (m.size > 4000) m.clear(); v = f(); m.set(k, v); } return v; };
+const ij = (i: number, j: number) => (i + 32768) * 65536 + (j + 32768);
+export const zStreet = (j: number) => memo(zs, j, () => j * ROW + (hash(j, 0, 1, SEED) - 0.5) * 9);
 export const zWidth = (j: number) => 9.4 + hash(j, 0, 2, SEED) * 2.6;
-export const xStreet = (i: number, j: number) => i * COL + (hash(i, j, 3, SEED) - 0.5) * 24;
+export const xStreet = (i: number, j: number) => memo(xs, ij(i, j), () => i * COL + (hash(i, j, 3, SEED) - 0.5) * 24);
 export const xWidth = (i: number, j: number) => 8.6 + hash(i, j, 4, SEED) * 2.6;
 export const rowOf = (z: number) => { let j = Math.floor(z / ROW); while (zStreet(j) > z) j--; while (zStreet(j + 1) <= z) j++; return j; };
 export const colOf = (x: number, j: number) => { let i = Math.floor(x / COL); while (xStreet(i, j) > x) i--; while (xStreet(i + 1, j) <= x) i++; return i; };
 /** Building footprint of block (i,j); pavements run around it. */
 export function blockRect(i: number, j: number): Rect {
-  return { x0: xStreet(i, j) + xWidth(i, j) / 2, x1: xStreet(i + 1, j) - xWidth(i + 1, j) / 2, z0: zStreet(j) + zWidth(j) / 2, z1: zStreet(j + 1) - zWidth(j + 1) / 2 };
+  return memo(rects, ij(i, j), () => ({ x0: xStreet(i, j) + xWidth(i, j) / 2, x1: xStreet(i + 1, j) - xWidth(i + 1, j) / 2, z0: zStreet(j) + zWidth(j) / 2, z1: zStreet(j + 1) - zWidth(j + 1) / 2 }));
 }
 /** Blocks whose walls could touch a circle of radius r. */
 export function rectsNear(x: number, z: number, r = 4): Rect[] {
@@ -76,7 +79,7 @@ class Geo {
   get empty() { return !this.x.length; }
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.p), 3)); g.setAttribute("normal", new THREE.BufferAttribute(new Int8Array(this.n), 4, true)); g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(this.u), 2)); g.setAttribute("color", new THREE.BufferAttribute(new Uint8Array(this.c.map((v) => clamp(v, 0, 255))), 3, true)); g.setIndex(this.x);
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.p), 3)); g.setAttribute("normal", new THREE.BufferAttribute(new Int8Array(this.n), 4, true)); g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(this.u), 2)); g.setAttribute("color", new THREE.BufferAttribute(new Uint8Array(new Uint8ClampedArray(this.c).buffer), 3, true)); g.setIndex(this.x);
     g.computeBoundingSphere(); return g;
   }
 }
@@ -113,7 +116,7 @@ class Frame {
   }
 }
 
-export interface CityMaterials { brick: THREE.Material; plaster: THREE.Material; concrete: THREE.Material; detail: THREE.Material; metal: THREE.Material; glass: THREE.Material; sign: THREE.Material; paving: THREE.Material; paint: THREE.Material; shadow: THREE.Material }
+export interface CityMaterials { brick: THREE.Material; plaster: THREE.Material; concrete: THREE.Material; detail: THREE.Material; fine: THREE.Material; metal: THREE.Material; glass: THREE.Material; sign: THREE.Material; paving: THREE.Material; paint: THREE.Material; shadow: THREE.Material }
 const BRICK: Col[] = [[0.56, 0.27, 0.2], [0.48, 0.3, 0.22], [0.62, 0.42, 0.3], [0.38, 0.24, 0.2], [0.6, 0.52, 0.42]];
 const PLASTER: Col[] = [[0.72, 0.62, 0.45], [0.52, 0.58, 0.55], [0.7, 0.68, 0.62], [0.62, 0.46, 0.38], [0.46, 0.5, 0.58], [0.66, 0.56, 0.52]];
 const CONC: Col[] = [[0.55, 0.55, 0.53], [0.46, 0.47, 0.48], [0.6, 0.57, 0.52]];
@@ -127,8 +130,8 @@ function windowAt(g: G, wall: Geo, f: Frame, u0: number, u1: number, y0: number,
   wall.quad(f.P(u0, y0, 0), f.P(u0, y0, -D), f.P(u0, y1, -D), f.P(u0, y1, 0), f.N(1, 0, 0), [0, y0 * k, D * k, y1 * k], ra); wall.quad(f.P(u1, y0, -D), f.P(u1, y0, 0), f.P(u1, y1, 0), f.P(u1, y1, -D), f.N(-1, 0, 0), [0, y0 * k, D * k, y1 * k], ra);
   wall.quad(f.P(u0, y1, -D), f.P(u1, y1, -D), f.P(u1, y1, 0), f.P(u0, y1, 0), [0, -1, 0], [u0 * k, 0, u1 * k, D * k], mul(b, 0.5));
   const seed = r(); f.face(g.glass, u0, u1, y0, y1, -D, [seed, lit, 0], [0, 0, 1, 1]);
-  const w = 0.055, n0 = -D, n1 = -D + 0.06; f.box(g.detail, u0, u0 + w, y0, y1, n0, n1, trim, false); f.box(g.detail, u1 - w, u1, y0, y1, n0, n1, trim, false); f.box(g.detail, u0, u1, y1 - w, y1, n0, n1, trim); f.box(g.detail, u0, u1, y0, y0 + w, n0, n1, trim, false);
-  const m = (u0 + u1) / 2; f.box(g.detail, m - 0.028, m + 0.028, y0, y1, n0, n1, trim, false); if (arch > 0.35) { const h = lerp(y0, y1, 0.68); f.box(g.detail, u0, u1, h - 0.025, h + 0.025, n0, n1, trim); }
+  const w = 0.055, n0 = -D, n1 = -D + 0.06; f.box(g.fine, u0, u0 + w, y0, y1, n0, n1, trim, false); f.box(g.fine, u1 - w, u1, y0, y1, n0, n1, trim, false); f.box(g.fine, u0, u1, y1 - w, y1, n0, n1, trim); f.box(g.fine, u0, u1, y0, y0 + w, n0, n1, trim, false);
+  const m = (u0 + u1) / 2; f.box(g.fine, m - 0.028, m + 0.028, y0, y1, n0, n1, trim, false); if (arch > 0.35) { const h = lerp(y0, y1, 0.68); f.box(g.fine, u0, u1, h - 0.025, h + 0.025, n0, n1, trim); }
   f.box(g.detail, u0 - 0.09, u1 + 0.09, y0 - 0.09, y0, 0, 0.13, mul(trim, 0.8)); // sill
 }
 const pane = (r: Rng): number => (r() < 0.26 ? 0.45 + r() * 0.55 : 0);
@@ -136,7 +139,7 @@ const pane = (r: Rng): number => (r() < 0.26 ? 0.45 + r() * 0.55 : 0);
 function ac(g: G, f: Frame, u: number, y: number, em: Emitter[], seed: number) {
   const c: Col = [0.62, 0.62, 0.58]; f.box(g.detail, u - 0.42, u + 0.42, y, y + 0.58, 0.1, 0.42, c); f.disc(g.detail, u - 0.1, y + 0.29, 0.425, 0.24, [0.05, 0.05, 0.055]);
   for (let k = 1; k < 4; k++) { const r = k * 0.07; for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.283, b = ((i + 1) / 8) * 6.283; f.pipe(g.metal, [u - 0.1 + Math.cos(a) * r, y + 0.29 + Math.sin(a) * r, 0.44], [u - 0.1 + Math.cos(b) * r, y + 0.29 + Math.sin(b) * r, 0.44], 0.008, [0.3, 0.3, 0.3], 3); } }
-  for (let i = 0; i < 5; i++) f.box(g.detail, u + 0.2, u + 0.38, y + 0.1 + i * 0.08, y + 0.13 + i * 0.08, 0.42, 0.435, mul(c, 0.6), false);
+  for (let i = 0; i < 5; i++) f.box(g.fine, u + 0.2, u + 0.38, y + 0.1 + i * 0.08, y + 0.13 + i * 0.08, 0.42, 0.435, mul(c, 0.6), false);
   f.box(g.metal, u - 0.34, u - 0.3, y - 0.18, y, 0, 0.4, [0.2, 0.2, 0.2]); f.box(g.metal, u + 0.3, u + 0.34, y - 0.18, y, 0, 0.4, [0.2, 0.2, 0.2]); f.pipe(g.detail, [u + 0.4, y + 0.1, 0.05], [u + 0.4, y - 1.6, 0.05], 0.018, [0.7, 0.7, 0.66], 4);
   const p = f.P(u - 0.1, y + 0.3, 0.6); em.push({ x: p[0], y: p[1], z: p[2], nx: f.nx, nz: f.nz, kind: "ac", seed });
 }
@@ -227,9 +230,10 @@ const sides = (b: Rect): [Frame, number][] => [[new Frame(b.x0, b.z1, 1, 0, 0, 1
 const UPF = new Frame(0, 0, 1, 0, 0, 1);
 const flat = (g: Geo, x0: number, x1: number, z0: number, z1: number, y: number, c: Col, uv: [number, number, number, number] = [x0 / 3, z1 / 3, x1 / 3, z0 / 3]) => g.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], [0, 1, 0], uv, c);
 
-export function buildChunk(i: number, j: number, mats: CityMaterials): Chunk {
+/** Generator: yields between small pieces so that a block is built over several frames. */
+export function* buildChunk(i: number, j: number, mats: CityMaterials): Generator<void, Chunk> {
   const r = rng(Math.floor(hash(i, j, 7, SEED) * 4294967295)), b = blockRect(i, j), em: Emitter[] = [], lamps: Lamp[] = [], spawns: Spawn[] = [], cars: Spawn[] = [];
-  const g = {} as G; for (const k of ["brick", "plaster", "concrete", "detail", "metal", "glass", "sign", "paving", "paint", "shadow"] as const) g[k] = new Geo();
+  const g = {} as G; for (const k of ["brick", "plaster", "concrete", "detail", "fine", "metal", "glass", "sign", "paving", "paint", "shadow"] as const) g[k] = new Geo();
   // --- lots
   const lots: Rect[] = [], split = (q: Rect) => {
     const w = q.x1 - q.x0, d = q.z1 - q.z0, m = Math.max(w, d);
@@ -240,17 +244,19 @@ export function buildChunk(i: number, j: number, mats: CityMaterials): Chunk {
     const kind = r() < 0.42 ? 0 : r() < 0.7 ? 1 : 2, wall = [g.brick, g.plaster, g.concrete][kind]!, tint = mul(pick(r, [BRICK, PLASTER, CONC][kind]!), 0.75 + r() * 0.35), floors = 2 + Math.floor(r() * r() * 5.5 + r() * 1.4);
     const style = { wall, tint, kind, trim: pick(r, [[0.62, 0.6, 0.55], [0.3, 0.28, 0.25], [0.45, 0.34, 0.24], [0.5, 0.52, 0.52]] as Col[]), bay: 2.5 + r() * 0.9, ww: 1.15 + r() * 0.5, wh: 1.55 + r() * 0.35, ornate: r(), seed: r() };
     const H = 3.9 + floors * 3.05, e = 0.01;
-    sides(q).forEach(([f, w], s) => {
+    let s = -1; for (const [f, w] of sides(q)) { s++;
       const street = [Math.abs(q.z1 - b.z1) < e, Math.abs(q.z0 - b.z0) < e, Math.abs(q.x1 - b.x1) < e, Math.abs(q.x0 - b.x0) < e][s];
       if (street) facade(g, f, w, floors, style, r, em); else { f.face(wall, 0, w, 0, H + 0.7, 0, mul(tint, 0.6)); f.face(g.shadow, 0, w, 0, H, -0.05, [0, 0, 0]); }
       if (street) f.face(g.shadow, 0, w, 0, H + 0.6, -0.4, [0, 0, 0]);
       f.box(g.detail, 0, w, H + 0.7, H + 0.8, -0.3, 0.06, mul(style.trim, 0.6)); // parapet cap
-    });
+      if (street) yield;
+    }
     flat(g.detail, q.x0, q.x1, q.z0, q.z1, H + 0.1, [0.16, 0.15, 0.15]); flat(g.shadow, q.x0, q.x1, q.z0, q.z1, H + 0.1, [0, 0, 0]);
     // roof clutter seen against the sky
     for (let k = 0; k < 3; k++) { const x = lerp(q.x0 + 1, q.x1 - 1.6, r()), z = lerp(q.z0 + 1.6, q.z1 - 1, r()), f = new Frame(x, z, 1, 0, 0, 1), h = 0.8 + r() * 1.8; f.box(r() < 0.5 ? g.brick : g.metal, 0, 0.8 + r() * 0.6, H, H + 0.7 + h, -0.7, 0, [0.4, 0.3, 0.27], false); if (r() < 0.5) f.pipe(g.metal, [0.3, H + 0.7 + h, -0.35], [0.3, H + 1.5 + h, -0.35], 0.12, [0.25, 0.25, 0.25]); }
     if (r() < 0.55) { const x = lerp(q.x0 + 1, q.x1 - 1, r()), z = lerp(q.z0 + 1, q.z1 - 1, r()); UPF.pipe(g.metal, [x, H, z], [x, H + 4, z], 0.03, [0.2, 0.2, 0.2], 4); for (let k = 0; k < 4; k++) UPF.pipe(g.metal, [x - 0.6 + k * 0.08, H + 2.6 + k * 0.4, z], [x + 0.6 - k * 0.08, H + 2.6 + k * 0.4, z], 0.018, [0.2, 0.2, 0.2], 3); }
   }
+  yield;
   // --- pavement ring and kerb
   const o: Rect = { x0: b.x0 - SW, x1: b.x1 + SW, z0: b.z0 - SW, z1: b.z1 + SW }, pc: Col = [0.78, 0.77, 0.74];
   flat(g.paving, o.x0, o.x1, o.z0, b.z0, CURB, pc); flat(g.paving, o.x0, o.x1, b.z1, o.z1, CURB, pc); flat(g.paving, o.x0, b.x0, b.z0, b.z1, CURB, pc); flat(g.paving, b.x1, o.x1, b.z0, b.z1, CURB, pc);
@@ -274,6 +280,7 @@ export function buildChunk(i: number, j: number, mats: CityMaterials): Chunk {
   for (let k = 0; k < nz; k++) { const up = (k + j) % 2 === 0; lamps.push({ x: up ? o.x0 + 0.3 : xc - hx - 0.3, z: alongZ((k + 0.5) / nz), dx: up ? -1 : 1, dz: 0, seed: r(), key: `${i},${j},z${k}` }); }
   // cables across the street
   for (let k = 0; k < 3; k++) { const x = alongX(r()), y = 6.5 + r() * 3.5, x2 = x + (r() - 0.5) * 5, z0 = zc - zw / 2, dz = zw; for (let s = 0; s < 6; s++) { const p = (t: number): V3 => [lerp(x, x2, t), y - Math.sin(t * Math.PI) * 0.5, z0 + dz * t]; UPF.pipe(g.metal, p(s / 6), p((s + 1) / 6), 0.014, [0.03, 0.03, 0.03], 3); } }
+  yield;
   // --- loose things
   const at = (type: string, along: boolean, t: number, off: number, yaw = r() * 6.28) => spawns.push(along ? { x: alongX(t), z: off > 0 ? o.z0 + off : zc - hz + off, type, yaw, seed: r() } : { x: off > 0 ? o.x0 + off : xc - hx + off, z: alongZ(t), type, yaw, seed: r() });
   for (const along of [true, false]) {
@@ -293,24 +300,35 @@ export function buildChunk(i: number, j: number, mats: CityMaterials): Chunk {
   void x1; void z1;
   const group = new THREE.Group(), geos: THREE.BufferGeometry[] = [];
   for (const k of Object.keys(g) as (keyof CityMaterials)[]) {
-    if (g[k].empty) continue; const geo = g[k].build(), m = new THREE.Mesh(geo, mats[k]); geos.push(geo); m.matrixAutoUpdate = false; m.name = k;
-    if (k === "shadow") m.castShadow = true; else m.receiveShadow = k !== "sign"; if (k === "paint") m.renderOrder = 1;
+    if (g[k].empty) continue; yield; const geo = g[k].build(), m = new THREE.Mesh(geo, mats[k]); geos.push(geo); m.matrixAutoUpdate = false; m.name = k;
+    if (k === "shadow") { m.castShadow = true; shadowOnly(m); } else m.receiveShadow = k !== "sign"; if (k === "paint") m.renderOrder = 1;
     group.add(m);
   }
   return { i, j, rect: b, group, emitters: em, lamps, spawns, cars, geos };
 }
 
+/** What the camera can see on the ground plane; everything past far is hidden by fog. */
+export const VIEW = { x: 0, z: 0, fx: 0, fz: 1, t: 3, far: 70, lod: 16 };
+export function seen(x: number, z: number, m = 4): boolean { const dx = x - VIEW.x, dz = z - VIEW.z, l = dx * VIEW.fx + dz * VIEW.fz; return l > -m && l < VIEW.far && Math.abs(dx * VIEW.fz - dz * VIEW.fx) < Math.max(0, l) * VIEW.t + m; }
+
+/** Draws a mesh into shadow maps only, never into the picture. */
+export function shadowOnly(m: THREE.Mesh) { m.onBeforeRender = () => { m.geometry.drawRange.count = 0; }; m.onBeforeShadow = () => { m.geometry.drawRange.count = Infinity; }; }
+
 /** Keeps the blocks around a point alive. */
 export class City {
-  chunks = new Map<string, Chunk>(); version = 0; radius = 2;
+  chunks = new Map<string, Chunk>(); version = 0; far = 70; private job: { k: string; g: Generator<void, Chunk> } | null = null; private wait = 0;
   constructor(private scene: THREE.Scene, private mats: CityMaterials) {}
-  update(x: number, z: number, budget: number, vx = 0, vz = 0) {
-    const j0 = rowOf(z), want: [number, number, number][] = [];
-    for (let j = j0 - this.radius; j <= j0 + this.radius; j++) { const i0 = colOf(x, j); for (let i = i0 - this.radius; i <= i0 + this.radius; i++) { const b = blockRect(i, j); want.push([i, j, Math.hypot((b.x0 + b.x1) / 2 - x - vx, (b.z0 + b.z1) / 2 - z - vz)]); } }
-    const keep = new Set(want.map(([i, j]) => `${i},${j}`));
-    for (const [k, c] of this.chunks) if (!keep.has(k)) { const cx = (c.rect.x0 + c.rect.x1) / 2, cz = (c.rect.z0 + c.rect.z1) / 2; if (Math.max(Math.abs(cx - x) / COL, Math.abs(cz - z) / ROW) > this.radius + 0.9) { this.scene.remove(c.group); c.geos.forEach((g) => g.dispose()); this.chunks.delete(k); this.version++; } }
-    want.sort((a, b) => a[2] - b[2]);
-    for (const [i, j] of want) { if (budget <= 0) break; const k = `${i},${j}`; if (this.chunks.has(k)) continue; const c = buildChunk(i, j, this.mats); this.scene.add(c.group); this.chunks.set(k, c); this.version++; budget--; }
+  private next(x: number, z: number, vx: number, vz: number) {
+    const reach = this.far + 16, j0 = rowOf(z), R = 2; let best = 1e9, pick_: [number, number] | null = null;
+    for (const [k, c] of this.chunks) if (dist(c.rect, x, z) > reach + 26) { this.scene.remove(c.group); c.geos.forEach((g) => g.dispose()); this.chunks.delete(k); this.version++; }
+    for (let j = j0 - R; j <= j0 + R; j++) { const i0 = colOf(x, j); for (let i = i0 - R; i <= i0 + R; i++) { if (this.chunks.has(`${i},${j}`)) continue; const b = blockRect(i, j); if (dist(b, x, z) > reach) continue; const d = dist(b, x + vx, z + vz); if (d < best) { best = d; pick_ = [i, j]; } } }
+    if (pick_) this.job = { k: `${pick_[0]},${pick_[1]}`, g: buildChunk(pick_[0], pick_[1], this.mats) };
   }
-  clear() { for (const c of this.chunks.values()) { this.scene.remove(c.group); c.geos.forEach((g) => g.dispose()); } this.chunks.clear(); this.version++; }
+  /** Spends at most ms milliseconds on building. */
+  update(x: number, z: number, ms: number, vx = 0, vz = 0) {
+    if (!this.job) { if (ms < 1e3 && this.wait-- > 0) return; this.wait = 8; this.next(x, z, vx, vz); if (!this.job) return; }
+    const t = performance.now(); do { const s = this.job.g.next(); if (s.done) { this.scene.add(s.value.group); this.chunks.set(this.job.k, s.value); this.version++; this.job = null; return; } } while (performance.now() - t < ms);
+  }
+  clear() { this.job = null; this.wait = 0; for (const c of this.chunks.values()) { this.scene.remove(c.group); c.geos.forEach((g) => g.dispose()); } this.chunks.clear(); this.version++; }
 }
+export const dist = (b: Rect, x: number, z: number) => Math.hypot(Math.max(b.x0 - x, 0, x - b.x1), Math.max(b.z0 - z, 0, z - b.z1));
