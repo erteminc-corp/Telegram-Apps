@@ -38,6 +38,7 @@ func _init(u: Ui) -> void:
 
 func _ready() -> void:
 	var side := ColorRect.new(); side.color = Color(.012, .016, .024, .80); side.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE); side.offset_left = -780; add_child(side)
+	var g := Gradient.new(); g.colors = [Color(.012, .016, .024, .85), Color(.012, .016, .024, 0)]; var gt := GradientTexture2D.new(); gt.gradient = g; var dark := TextureRect.new(); dark.texture = gt; dark.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE); dark.offset_right = 860; dark.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(dark)
 	_title.add_theme_font_size_override("font_size", 64); _title.position = Vector2(80, 54); add_child(_title); _sub.add_theme_color_override("font_color", Ui.DIM); _sub.position = Vector2(84, 142); _sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; _sub.custom_minimum_size = Vector2(620, 0); _sub.size = Vector2(620, 60); add_child(_sub); _bars = Bars.new(); _bars.position = Vector2(84, 226); add_child(_bars)
 	var arrows := HBoxContainer.new(); arrows.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT); arrows.offset_top = -96; arrows.offset_left = 70; arrows.offset_bottom = -40; add_child(arrows)
 	for q: Array in [["‹", -1], ["›", 1]]: var b := Button.new(); b.text = "  %s  " % q[0]; b.add_theme_font_size_override("font_size", 44); b.focus_mode = Control.FOCUS_NONE; b.pressed.connect(turn.bind(q[1])); arrows.add_child(b)
@@ -74,7 +75,7 @@ func _head(s: String) -> void:
 
 func _pick(key: String, vals: Array, tints: Array, note: String) -> void:
 	var l := Save.look(shown); var at := int(l.get(key, 0)) % vals.size(); var move := func(d: int) -> void:
-		var q: Dictionary = Save.v.look.get_or_add(shown, {}); q[key] = posmod(int(q.get(key, 0)) + d, vals.size()); Save.write(); ui.sound.emit("ui_ok"); ui.refit.emit(shown); _keep = get_viewport().gui_get_focus_owner().get_index() if get_viewport().gui_get_focus_owner() else -1; fill()
+		var q: Dictionary = Save.v.look.get_or_add(shown, {}); q[key] = posmod(at + d, vals.size()); Save.write(); ui.sound.emit("ui_ok"); ui.refit.emit(shown); _keep = get_viewport().gui_get_focus_owner().get_index() if get_viewport().gui_get_focus_owner() else -1; fill()
 	var b := _item(I18n.t("l_" + key), note, move.bind(1)); b.value = "‹  %s  ›" % vals[at]; b.on_move = move
 	if not tints.is_empty(): b.tint = Color.hex(int(tints[at]) << 8 | 255)
 

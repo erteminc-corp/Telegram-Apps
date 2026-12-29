@@ -38,7 +38,8 @@ static func write() -> void:
 	f.save(PATH)
 
 static func ups(car: String) -> Dictionary: return v.up.get(car, {})
-static func look(car: String) -> Dictionary: return v.look.get(car, {})
+const LOOK := {jeep = {paint = 0}, saloon = {paint = 9, rims = 0}, apc = {paint = 0, rims = 1}} ## as sold
+static func look(car: String) -> Dictionary: var q: Dictionary = LOOK[car].duplicate(); q.merge(v.look.get(car, {}), true); return q
 static func gun(g: String, k: String) -> int: return clampi(int(v.lv.get(g + "_" + k, 0)), 0, MAX)
 static func armour(car: String) -> int: return clampi(int(ups(car).get("armour", 0)), 0, MAX)
 

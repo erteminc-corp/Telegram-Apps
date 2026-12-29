@@ -36,12 +36,48 @@ func shots(g: Node, dir: String) -> void:
 	if p >= 0: Conf.preset(args[p + 1])
 	p = args.find("--up"); Conf.v.up = args[p + 1] if p >= 0 else "off"; Conf.v.grain = 30; g.video.apply(g.city, g.crowd, g.props, g.fx, g.car); g.ui.go("menu"); var part := OS.get_environment("PART")
 	await _settle(g)
+	if part.begins_with("look:"): await _look(g, dir, part.substr(5).split(",")); g.get_tree().quit(); return
 	if part != "drive": await _frames(g, 90); await _save(g, dir, "menu"); g.ui.settings("menu")
 	for i in (5 if part != "drive" else 0): g.ui.tab(i); await _frames(g, 3); await _save(g, dir, "settings%d" % i)
 	if part == "menu": g.get_tree().quit(); return
 	g.start(); g.auto = [0.0, 1.0, 0.0]
 	for i in 6: g.auto = [sin(i * 2.1) * .12, .75, 0.0]; await _frames(g, 70); await _save(g, dir, "drive%d" % i)
 	print("agents ", g.crowd.agents.size(), " dist ", g.st.dist, " hp ", g.st.hp); g.get_tree().quit()
+
+## Puts the car in a given place and takes one picture for each name.
+func _look(g: Node, dir: String, names: PackedStringArray) -> void:
+	Save.v.guns = ["gun", "rocket", "blades"]; Save.v.cars = ["jeep", "saloon", "apc"]; Save.v.coins = 4320; Save.v.story = true; Conf.v.weather = OS.get_environment("SKY") if OS.has_environment("SKY") else Conf.v.weather
+	for full in names:
+		var q := full.split("/"); var n := q[0]; var id := q[1] if q.size() > 1 else "jeep"; Save.v.car = id; g.mode = 0
+		if n in ["garage", "story", "menu"]:
+			g.reset(); await _settle(g); g.refit(id); g.ui.go(n); await _frames(g, 20, 0)
+			if n == "garage": g.ui._panel.open(int(q[2]) if q.size() > 2 else 0)
+			if n == "story":
+				for i in (int(q[1]) if q.size() > 1 else 0): g.ui._panel.turn(1); await _frames(g, 3, 0)
+			await _frames(g, 60, 4); await _save(g, dir, full.replace("/", "_")); continue
+		g.reset(); g.start(); var t: Town = g.city.town; var x := 0.0; var z: float = t.z_street(0) + 24; var yaw := 0.0; var gas := 1.0; var wait := 60
+		match n:
+			"bridge", "tunnel", "under", "top":
+				var want := Town.UNDER if n == "tunnel" else Town.OVER; var i := 0
+				while t.crossing(i, 1) != want: i += 3
+				x = i * Town.COL - (Town.RUN + 22 if n in ["bridge", "tunnel"] else 0.0); z = t.z_street(1); yaw = PI / 2; wait = 110
+				if n == "under": z -= 26; yaw = 0.0; wait = 60
+				if n == "top": x -= 14; wait = 40
+			"jump":
+				for i in range(0, 60): if t.ramp(i, 0) != Vector4.ZERO: var r := t.ramp(i, 0); x = r.x - r.z * 14; z = r.y - r.w * 14; yaw = atan2(r.z, r.w); wait = 118; break
+		g.car.reset(x, z); g.car.yaw = yaw; g._wait = 1; await _settle(g); g.crowd.populate(g.car, 14, 60); g._intro = 0; g.auto = [0.0, gas, 0.0]
+		if q.size() > 2 and q[2].is_valid_int(): wait = int(q[2])
+		elif q.size() > 2: g.events.reset(); g.events.begin(q[2])
+		if n == "kit" and not g.props.kits.is_empty():
+			var k: Props.Kitbox = g.props.kits[0]
+			for c: Props.Kitbox in g.props.kits: if c.pos.distance_to(Vector3(x, 0, z)) < k.pos.distance_to(Vector3(x, 0, z)): k = c
+			var o := t.collide(Vector2(k.pos.x, k.pos.z), 2.0); g.car.reset(o.x, o.y); g.car.x = o.x; g.car.z = o.y - 6; g.auto = [0.0, 0.0, 0.0]; wait = 30
+		if n == "hurt": for i in 12: g.car.dent(g.car.x + randf() - .5, g.car.z + 2.4, .8, .14)
+		if n == "hurt": g.st.hp = g.st.max * .2
+		if n == "over": g.hurt(9999); wait = 100
+		if n == "boom": g._explode(Vector3(x, .4, z + 12), 5, false); wait = 14
+		if n == "back": g._held = true; g.auto = [0.0, .6, 0.0]
+		await _frames(g, wait, 4); print(full, " x ", g.car.x, " z ", g.car.z, " y ", g.car.y, " v ", g.car.speed, " people ", g.crowd.agents.size(), " ammo ", g.weapons.ammo); await _save(g, dir, full.replace("/", "_"))
 
 ## Plays for a while without pictures: every car, every event, bridges and tunnels, the garage, the end of the game.
 func sim(g: Node, dir: String) -> void:

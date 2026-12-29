@@ -10,6 +10,8 @@ var st := {}
 var _look := Vector2.ZERO; var _held := false; var _orbit := 0.0; var _tale := ""; var _cash := 0.0; var _saved := 0.0; var _roof := 0.0
 var _ver := -1; var _time := 0.0; var _yaw := 0.0; var _cam_ready := false; var _intro := 0.0; var _acc := 0.0; var _pad := false; var _ready_ := false; var _blood := 0.0; var _wait := 0.0; var _veil := 1.0; var _over_t := 0.0; var _was_max := 0
 
+var _show: Array[SpotLight3D] = [] ## the lights of the garage
+
 func _tex(n: String) -> Texture2D: return load("res://textures/%s.png" % n)
 
 func _mat(shader: String, params := {}) -> ShaderMaterial:
@@ -24,6 +26,7 @@ func _ready() -> void:
 	for k: String in ["brick", "plaster", "concrete"]: mats[k] = _mat("wall", {noise_tex = noise, tex_c = _tex(k + "_c"), tex_n = _tex(k + "_n")})
 	city.setup(mats); add_child(city); add_child(car)
 	car.setup(noise, _tex("beam")); crowd.setup(Models.people(load("res://shaders/people.gdshader"), noise)); add_child(crowd); props.setup(noise); add_child(props); fx.sky = video.sky_mat; fx.setup(noise, _tex("blood")); add_child(fx); add_child(sound); sound.setup(); cam.near = .1; cam.far = 400; add_child(cam); cam.make_current()
+	for i in 2: var l := SpotLight3D.new(); l.light_color = [Color(1, .90, .78), Color(.55, .75, 1)][i]; l.light_energy = [16, 12][i]; l.light_specular = .15; l.spot_range = 16; l.spot_angle = 42; l.shadow_enabled = i == 0; l.light_volumetric_fog_energy = .2; l.visible = false; add_child(l); _show.append(l)
 	weapons.crowd = crowd; weapons.fx = fx; weapons.sound = sound; weapons.setup(self); add_child(events); events.crowd = crowd; events.props = props; events.fx = fx; events.sound = sound; events.video = video; events.car = car; events.setup(); refit(Save.v.car)
 	_wire(); _actions(); reset(); sound.volumes(); video.apply(city, crowd, props, fx, car); fx.weather = Conf.v.weather
 	if OS.is_debug_build(): print("set up ", Time.get_ticks_msec())
@@ -276,7 +279,7 @@ func _camera(dt: float) -> void:
 	if stick.length() > .1: _look = _look.lerp(Vector2(stick.x * PI * .95, stick.y * .8), 1 - exp(-6 * dt))
 	elif not _held: _look *= exp(-4.5 * dt)
 	if mode == MENU and ui.screen == "garage":
-		_orbit += dt * .10; var a := car.yaw + .75 + _orbit; var q := minf(5.9 * size, t.ray(car.x, car.z, sin(a), cos(a), 9) - .4); cam.position = Vector3(car.x + sin(a) * q, 1.75 * size, car.z + cos(a) * q); cam.fov = 50; look = Vector3(car.x + cos(a) * q * .26, .80 * size, car.z - sin(a) * q * .26); _cam_ready = false
+		var a := car.yaw + .66 + sin(_time * .16) * .24 + _orbit; var q := minf(6.4 * size, t.ray(car.x, car.z, sin(a), cos(a), 11) - .4); cam.position = Vector3(car.x + sin(a) * q, 1.9 * size, car.z + cos(a) * q); cam.fov = 52; look = Vector3(car.x + cos(a) * q * .30, .80 * size, car.z - sin(a) * q * .30); _cam_ready = false
 	elif mode == MENU:
 		var a := car.yaw + PI + 2.55 + sin(_time * .11) * .35; var q := minf(6 * size, t.ray(car.x, car.z, sin(a), cos(a), 8) - .5); cam.position = Vector3(car.x + sin(a) * q, 1.05 * size, car.z + cos(a) * q); look = Vector3(car.x - cos(a) * -1.7, .95 * size, car.z + sin(a) * -1.7); _yaw = a + PI; _cam_ready = false
 	elif Conf.v.cam == "hood" and mode != OVER:
@@ -296,4 +299,6 @@ func _camera(dt: float) -> void:
 		var ahead := (4.6 + sp * 2.5) * (1 - turned); look = Vector3(car.x - bx * ahead, lerpf(y0, car.y + 1.3, turned), car.z - bz * ahead); if _roof > .01: look.y += _roof * .5
 	fx.cover = U.damp(fx.cover, 1.0 if t.ceiling(cam.position.x, cam.position.z, cam.position.y - 1.5) < INF else 0.0, 8, dt)
 	if mode != MENU: var s: float = (st.shake * st.shake * .16 + sp * sp * .005) * Conf.v.shake / 100.0; var q := _time * 34; cam.position += Vector3(sin(q) * s, sin(q * 1.31 + 2) * s, 0); look.y += sin(q * .9) * s * 1.5
-	cam.look_at(look)
+	_show[0].visible = mode == MENU and ui.screen == "garage"; _show[1].visible = _show[0].visible; cam.look_at(look)
+	if _show[0].visible:
+		var s := cam.basis.x; var c := Vector3(car.x, 1, car.z); _show[0].look_at_from_position(cam.position - s * 2.6 * size + Vector3(0, 2.2, 0), c); _show[1].look_at_from_position(c - (cam.position - c) * .9 + s * 3 * size + Vector3(0, 3.4, 0), c)

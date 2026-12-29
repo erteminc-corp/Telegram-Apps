@@ -55,12 +55,16 @@ func begin(what := "") -> void:
 			s = _ahead(38, 58); if s == Vector2.INF: _next = 3; return
 			for k in 15: var q := town.collide(s + Vector2(randf() - .5, randf() - .5) * 9, .4); if town.open(q.x, q.y): var a := crowd._make(q.x, q.y, true); a.lure = true; a.crawl = false; a.runner = k % 4 == 0
 			sound.play("giant", s.x, s.y, 2.4, {max = 90, rate = 1.5})
-		"drop": s = _ahead(60, 95); if s == Vector2.INF: _next = 3; return; _fall = 42; _crate.visible = true; _chute.visible = true; _chute.scale = Vector3.ONE; sound.here("radio", .8); sound._far_t = 0
+		"drop":
+			s = _ahead(60, 95); if s == Vector2.INF: _next = 3; return
+			_fall = 42; _crate.visible = true; _chute.visible = true; _chute.scale = Vector3.ONE; sound.here("radio", .8); sound._far_t = 0
 		"rescue":
 			s = _ahead(55, 90); if s == Vector2.INF: _next = 3; return
 			_who = crowd.survivor(s.x, s.y); sound.here("radio", .8)
 			for k in 4: var q := town.collide(s + Vector2(cos(k * 1.7), sin(k * 1.7)) * (11 + k), .4); if town.open(q.x, q.y): crowd._make(q.x, q.y, true)
-		"giant": s = _ahead(38, 55); if s == Vector2.INF: _next = 3; return; _who = crowd.giant(s.x, s.y); _who.lure = true; sound.play("giant", s.x, s.y, 3.5, {max = 120}); s = Vector2.INF
+		"giant":
+			s = _ahead(38, 55); if s == Vector2.INF: _next = 3; return
+			_who = crowd.giant(s.x, s.y); _who.lure = true; sound.play("giant", s.x, s.y, 3.5, {max = 120}); s = Vector2.INF
 		"burst":
 			_wreck = null
 			for w in props.wrecks: var l := car.local(w.x, w.z); if l.y > 14 and l.y < 45 and absf(l.x) < 16 and town.ray(car.x, car.z, (w.x - car.x) / l.length(), (w.z - car.z) / l.length(), l.length()) > l.length() - 1.5: _wreck = w

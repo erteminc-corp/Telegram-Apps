@@ -25,7 +25,7 @@ func setup(world: Node3D) -> void:
 	var k := Kit.new().box(.095, .13, .52, g, A.call(0, .02, .02)).box(.075, .035, .40, l, A.call(0, .10, .0)).box(.03, .05, .16, o, A.call(0, -.02, -.33)).box(.05, .11, .04, o, A.call(0, -.06, -.40, .3)).box(.16, .20, .26, o, A.call(-.15, -.02, .02)).box(.17, .025, .27, g, A.call(-.15, .085, .02)).box(.05, .03, .12, Color(.55, .40, .12), A.call(-.07, .085, .05, 0, 0, -.5)).box(.32, .30, .02, o, A.call(0, .05, .30))
 	k.box(.10, .10, .03, g, A.call(0, .06, .305)); _put(k, _pitch); _barrel = Node3D.new(); _pitch.add_child(_barrel); var b := Kit.new().cyl(.017, .019, .78, g, A.call(0, .04, .66, PI / 2), 12).cyl(.034, .034, .40, l, A.call(0, .04, .50, PI / 2), 12).cyl(.030, .024, .10, g, A.call(0, .04, 1.06, PI / 2), 12)
 	for i in 6: b.cyl(.036, .036, .015, g, A.call(0, .04, .34 + i * .062, PI / 2), 12)
-	_put(b, _barrel); _flash.position = Vector3(0, .1, 1.25); _flash.light_color = Color(1, .72, .36); _flash.omni_range = 9; _flash.visible = false; _flash.light_volumetric_fog_energy = 1.5; _pitch.add_child(_flash)
+	_put(b, _barrel); _flash.position = Vector3(0, .1, 1.25); _flash.light_color = Color(1, .72, .36); _flash.omni_range = 9; _flash.light_specular = .05; _flash.visible = false; _flash.light_volumetric_fog_energy = 1.5; _pitch.add_child(_flash)
 	var sm := ShaderMaterial.new(); sm.shader = load("res://shaders/muzzle.gdshader"); var q := QuadMesh.new(); q.size = Vector2(.5, .5); _blaze.mesh = q; _blaze.material_override = sm; _blaze.position = Vector3(0, .04, 1.22); _blaze.visible = false; _blaze.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; _pitch.add_child(_blaze)
 	_tube.position = Vector3(.24, .06, -.05); _pitch.add_child(_tube); _put(Kit.new().cyl(.075, .075, 1.02, o, A.call(0, 0, .02, PI / 2), 18, false).cyl(.062, .062, 1.0, Color(.02, .02, .02), A.call(0, 0, .02, PI / 2), 18).cyl(.11, .078, .14, o, A.call(0, 0, -.55, -PI / 2), 18, false).cyl(.085, .085, .05, g, A.call(0, 0, .50, PI / 2), 18, false).box(.12, .04, .10, g, A.call(-.10, -.02, .0)).box(.03, .09, .05, g, A.call(.03, .11, .15)), _tube)
 	add_child(_bar); _shell = Kit.new().cyl(.045, .045, .42, o, A.call(0, 0, 0, PI / 2), 12).cyl(.005, .06, .20, Color(.35, .08, .04), A.call(0, 0, .30, PI / 2), 12).box(.22, .012, .12, l, A.call(0, 0, -.18)).box(.012, .22, .12, l, A.call(0, 0, -.18)).mesh(_mat)
@@ -43,16 +43,16 @@ func fit(car: Car) -> void:
 	for n in _bar.get_children(): _bar.remove_child(n); n.free()
 	_discs.clear(); _bar.visible = has_blades; var sharp := Save.gun("blades", "sharp"); var wide := Save.gun("blades", "wide"); crowd.blades = 1.0 + sharp * .35 if has_blades else 0.0; crowd.blade_w = .06 + wide * .11
 	if not has_blades: return
-	var p: Array = car.info.bumper; var w := car.hw + .06 + wide * .11; var n := 4 + int(wide >= 3) * 2; var rad := w / n * 1.12; var g := Color(.10, .10, .105); var s := Color(.52, .53, .55); var A := Kit.at; _bar.position = Vector3(0, float(p[0]), float(p[1]) + .10)
+	var p: Array = car.info.bumper; var w := car.hw + .06 + wide * .11; var n := 4 + int(wide >= 3) * 2; var rad := w / n * 1.12; var g := Color(.10, .10, .105); var s := Color(.24, .245, .25); var dk := Color(.20, .205, .21); var A := Kit.at; _bar.position = Vector3(0, float(p[0]), float(p[1]) + .10)
 	var k := Kit.new().box(w * 2, .07, .09, g, A.call(0, -.05, 0)).box(w * 2, .02, .05, Color(.5, .38, .05), A.call(0, -.005, .03))
 	for e: float in [-.45, .45]: k.box(.07, .07, .34, g, A.call(e, -.05, -.16))
 	for i in n * 2 + 1: k.cyl(.002, .020, .20, s, A.call(lerpf(-w, w, float(i) / (n * 2)), -.05, .13, PI / 2), 6)
-	_put(k, _bar)
+	_put(k, _bar); _bar.get_child(-1).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # they would cut the headlights in half
 	for i in n: # saw blades with teeth
-		var d := Node3D.new(); d.position = Vector3(lerpf(-w + rad * .8, w - rad * .8, float(i) / (n - 1)), .05 + .012 * (i % 2), .18); _bar.add_child(d); _discs.append(d); var q := Kit.new().cyl(rad, rad, .012, s, A.call(0, 0, 0), 28).cyl(.045, .045, .09, g, A.call(0, -.02, 0), 12)
+		var d := Node3D.new(); d.position = Vector3(lerpf(-w + rad * .8, w - rad * .8, float(i) / (n - 1)), .05 + .012 * (i % 2), .18); _bar.add_child(d); _discs.append(d); var q := Kit.new().cyl(rad, rad, .012, dk, A.call(0, 0, 0), 28).cyl(rad * .97, rad * .97, .014, Color(.055, .056, .060), A.call(0, 0, 0), 28).cyl(rad * .40, rad * .40, .018, Color(.16, .05, .025), A.call(0, 0, 0), 20).cyl(.045, .045, .09, g, A.call(0, -.02, 0), 12)
 		for t in 16: var a := t * TAU / 16; q.box(.030, .010, .050, s, Transform3D(Basis(Vector3.UP, a) * Basis(Vector3.UP, .5), Vector3(sin(a), 0, cos(a)) * (rad + .008)))
-		for t in 5: var a := t * TAU / 5; q.box(.03, .014, .03, Color(.03, .03, .03), A.call(sin(a) * rad * .55, 0, cos(a) * rad * .55, 0, a))
-		_put(q, d)
+		for t in 5: var a := t * TAU / 5; q.box(.03, .014, .03, Color(.012, .012, .012), A.call(sin(a) * rad * .66, 0, cos(a) * rad * .55, 0, a))
+		_put(q, d); d.get_child(0).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func reset() -> void:
 	ammo = mag; reload = 0; rocket = minf(rocket_time, 6); _aim = null; _yaw = 0
@@ -88,7 +88,7 @@ func _rocket_target(r: float) -> Vector3:
 	for a in crowd.agents:
 		if not _good(a): continue
 		var d := Vector2(a.x - _car.x, a.z - _car.z).length()
-		if d < r + 2.5 or d > 34: continue
+		if d < r + 2.5 or d > 34 or _car.local(a.x, a.z).y < d * .3: continue # only forwards
 		var n := 0; var ok := true
 		for b in crowd.agents:
 			if b.dead: continue
