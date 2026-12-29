@@ -73,7 +73,7 @@ function wetGround(t: tex.Tex, key: string, tile: number, puddles: number, base:
       .replace("#include <map_fragment>", `vec2 gp=vWP.xz; float flatG=step(.8,vWN.y); float pud=puddleMask(gp)*${puddles.toFixed(2)}*flatG; vec4 gn=texture2D(uNoise,gp*.043);
         vec3 gc=texture2D(map,gp/${tile.toFixed(2)}).rgb; gc*=.72+.55*gn.b; diffuseColor.rgb*=gc*${base.toFixed(2)}*mix(1.,.42,pud);`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor=mix(mix(.62,.34,uRain*.7+gn.g*.3),.035,pud);")
-      .replace("#include <normal_fragment_maps>", `vec3 gN=texture2D(normalMap,gp/${tile.toFixed(2)}).xyz*2.-1.; vec2 gr=ripples(gp)*pud*.22; vec2 gs=mix(gN.xy*.3,gr,pud);
+      .replace("#include <normal_fragment_maps>", `vec3 gN=texture2D(normalMap,gp/${tile.toFixed(2)}).xyz*2.-1.; vec2 gr=pud>.02?ripples(gp)*pud*.22:vec2(0.); vec2 gs=mix(gN.xy*.3,gr,pud);
         if(flatG>.5){ vec3 wn=normalize(vec3(gs.x,1.,gs.y)); normal=normalize((viewMatrix*vec4(wn,0.)).xyz); }`);
   }) as THREE.MeshStandardMaterial;
 }

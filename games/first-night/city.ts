@@ -52,20 +52,31 @@ export function collide(p: { x: number; z: number }, r: number, n?: { x: number;
   }
   return hit;
 }
+/** First building that a walker of radius r would bump into on the straight way to a point. */
+export function blockOnWay(x: number, z: number, tx: number, tz: number, r: number): Rect | null {
+  const dx = tx - x, dz = tz - z, j0 = rowOf(Math.min(z, tz) - r - SW), j1 = rowOf(Math.max(z, tz) + r + SW); let best = 1, out: Rect | null = null;
+  for (let j = j0; j <= j1; j++) { const i1 = colOf(Math.max(x, tx) + r + SW, j); for (let i = colOf(Math.min(x, tx) - r - SW, j); i <= i1; i++) { const b = blockRect(i, j), t = enter(x, dx, b.x0 - r, b.x1 + r, z, dz, b.z0 - r, b.z1 + r); if (t < best) { best = t; out = b; } } }
+  return out;
+}
+/** Parameter 0..1 at which a segment enters a box, or 2 when it misses. */
+function enter(x: number, dx: number, x0: number, x1: number, z: number, dz: number, z0: number, z1: number): number {
+  let a = 0, b = 1; if (Math.abs(dx) < 1e-6) { if (x <= x0 || x >= x1) return 2; } else { const u = (x0 - x) / dx, v = (x1 - x) / dx; a = Math.max(a, Math.min(u, v)); b = Math.min(b, Math.max(u, v)); }
+  if (Math.abs(dz) < 1e-6) { if (z <= z0 || z >= z1) return 2; } else { const u = (z0 - z) / dz, v = (z1 - z) / dz; a = Math.max(a, Math.min(u, v)); b = Math.min(b, Math.max(u, v)); }
+  return a < b ? a : 2;
+}
+const cor = { x: 0, z: 0 };
+/** Next point to walk to: the target itself, or the corner of the block that stands in the way. */
+export function wayTo(x: number, z: number, tx: number, tz: number): { x: number; z: number; free: boolean } {
+  const b = blockOnWay(x, z, tx, tz, 0.3); if (!b) return { x: tx, z: tz, free: true };
+  let best = 1e9; cor.x = tx; cor.z = tz; const o = 0.85;
+  for (let k = 0; k < 4; k++) { const cx = k & 1 ? b.x1 + o : b.x0 - o, cz = k & 2 ? b.z1 + o : b.z0 - o, d = Math.hypot(cx - x, cz - z); if (d < 0.35 || enter(x, cx - x, b.x0 - 0.3, b.x1 + 0.3, z, cz - z, b.z0 - 0.3, b.z1 + 0.3) <= 1) continue; const c = d + Math.hypot(tx - cx, tz - cz); if (c < best) { best = c; cor.x = cx; cor.z = cz; } }
+  return { x: cor.x, z: cor.z, free: false };
+}
 /** Distance along a ray (unit direction) to the first building, up to max. */
 export function rayWall(x: number, z: number, dx: number, dz: number, max: number): number {
-  let best = max;
-  const seen = new Set<string>();
-  for (let s = 0; s <= max; s += 12) {
-    const j = rowOf(z + dz * s), i = colOf(x + dx * s, j);
-    for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) {
-      const k = `${i + a},${j + b}`; if (seen.has(k)) continue; seen.add(k); const r = blockRect(i + a, j + b);
-      let t0 = 0, t1 = best;
-      for (const [o, d, lo, hi] of [[x, dx, r.x0, r.x1], [z, dz, r.z0, r.z1]] as const) { if (Math.abs(d) < 1e-6) { if (o < lo || o > hi) { t0 = 1e9; break; } } else { let u = (lo - o) / d, v = (hi - o) / d; if (u > v) [u, v] = [v, u]; t0 = Math.max(t0, u); t1 = Math.min(t1, v); } }
-      if (t0 < t1 && t0 < best) best = t0;
-    }
-  }
-  return best;
+  const tx = x + dx * max, tz = z + dz * max, j1 = rowOf(Math.max(z, tz) + SW), lo = Math.min(x, tx) - SW, hi = Math.max(x, tx) + SW; let best = 1;
+  for (let j = rowOf(Math.min(z, tz) - SW); j <= j1; j++) { const i1 = colOf(hi, j); for (let i = colOf(lo, j); i <= i1; i++) { const b = blockRect(i, j), t = enter(x, tx - x, b.x0, b.x1, z, tz - z, b.z0, b.z1); if (t < best) best = t; } }
+  return best * max;
 }
 
 type V3 = [number, number, number]; type Col = [number, number, number];
@@ -218,7 +229,7 @@ function facade(g: G, f: Frame, w: number, floors: number, style: { wall: Geo; t
   }
   f.box(g.detail, 0, w, H - 0.32, H - 0.1, 0, 0.26, mul(trim, 0.75)); f.box(g.detail, 0, w, H - 0.1, H + 0.06, 0, 0.42, mul(trim, 0.85)); if (style.ornate > 0.5) for (let u = 0.2; u < w - 0.2; u += 0.5) f.box(g.detail, u, u + 0.16, H - 0.55, H - 0.32, 0, 0.22, mul(trim, 0.7));
   strip(0, w, H, H + 0.7);
-  const pu = r() < 0.5 ? 0.14 : w - 0.14; f.pipe(g.metal, [pu, 0.25, 0.1], [pu, H - 0.3, 0.1], 0.055, [0.3, 0.31, 0.3]); for (let h = 2; h < H; h += 3) f.box(g.metal, pu - 0.08, pu + 0.08, h, h + 0.05, 0, 0.17, [0.2, 0.2, 0.2], false);
+  const pu = r() < 0.5 ? 0.14 : w - 0.14; f.pipe(g.metal, [pu, 0.25, 0.1], [pu, H - 0.3, 0.1], 0.055, [0.13, 0.135, 0.13]); for (let h = 2; h < H; h += 3) f.box(g.metal, pu - 0.08, pu + 0.08, h, h + 0.05, 0, 0.17, [0.2, 0.2, 0.2], false);
   if (r() < 0.3) { // projecting sign
     const s = Math.floor(r() * SIGNS.length), uu = (s % 2) / 2, v = 1 - (Math.floor(s / 2) + 1) / 8, y = 4.3, n0 = 0.2, n1 = 1.45, h = 0.32, e = 0.5 + r() * 0.5, un = w * (0.3 + r() * 0.4), P = (a: number, b: number, c: number) => f.P(a, b, c);
     f.box(g.detail, un - 0.05, un + 0.05, y - 0.02, y + h + 0.02, n0 - 0.02, n1 + 0.02, [0.05, 0.05, 0.05]); g.sign.quad(P(un + 0.055, y, n1), P(un + 0.055, y, n0), P(un + 0.055, y + h, n0), P(un + 0.055, y + h, n1), f.N(1, 0, 0), [uu, v, uu + 0.5, v + 0.125], [e, e, e]); g.sign.quad(P(un - 0.055, y, n0), P(un - 0.055, y, n1), P(un - 0.055, y + h, n1), P(un - 0.055, y + h, n0), f.N(-1, 0, 0), [uu, v, uu + 0.5, v + 0.125], [e, e, e]);
@@ -319,7 +330,7 @@ export class City {
   chunks = new Map<string, Chunk>(); version = 0; far = 70; private job: { k: string; g: Generator<void, Chunk> } | null = null; private wait = 0;
   constructor(private scene: THREE.Scene, private mats: CityMaterials) {}
   private next(x: number, z: number, vx: number, vz: number) {
-    const reach = this.far + 16, j0 = rowOf(z), R = 2; let best = 1e9, pick_: [number, number] | null = null;
+    const reach = this.far + 16, j0 = rowOf(z), R = Math.ceil(reach / ROW); let best = 1e9, pick_: [number, number] | null = null;
     for (const [k, c] of this.chunks) if (dist(c.rect, x, z) > reach + 26) { this.scene.remove(c.group); c.geos.forEach((g) => g.dispose()); this.chunks.delete(k); this.version++; }
     for (let j = j0 - R; j <= j0 + R; j++) { const i0 = colOf(x, j); for (let i = i0 - R; i <= i0 + R; i++) { if (this.chunks.has(`${i},${j}`)) continue; const b = blockRect(i, j); if (dist(b, x, z) > reach) continue; const d = dist(b, x + vx, z + vz); if (d < best) { best = d; pick_ = [i, j]; } } }
     if (pick_) this.job = { k: `${pick_[0]},${pick_[1]}`, g: buildChunk(pick_[0], pick_[1], this.mats) };

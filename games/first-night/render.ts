@@ -3,11 +3,14 @@
 import * as THREE from "three";
 import { BOLT, PUDDLE, SKY, U } from "./materials";
 
-export interface Quality { name: string; scale: number; msaa: number; gi: number; gs: number; ssr: number; ss: number; lights: number; shadow: number; rain: number; crowd: number; bloom: number; far: number; lod: number; leaves: number; parts: number }
-export const QUALITY: Record<"low" | "medium" | "high", Quality> = {
-  low: { name: "low", scale: 0.85, msaa: 0, gi: 0, gs: 3, ssr: 9, ss: 3, lights: 3, shadow: 512, rain: 450, crowd: 18, bloom: 4, far: 58, lod: 9, leaves: 140, parts: 90 },
-  medium: { name: "medium", scale: 1.15, msaa: 2, gi: 6, gs: 2.5, ssr: 14, ss: 2, lights: 4, shadow: 1024, rain: 900, crowd: 26, bloom: 5, far: 68, lod: 14, leaves: 260, parts: 160 },
-  high: { name: "high", scale: 1.75, msaa: 4, gi: 12, gs: 2, ssr: 28, ss: 1.5, lights: 6, shadow: 2048, rain: 1800, crowd: 40, bloom: 5, far: 84, lod: 24, leaves: 420, parts: 320 },
+export interface Quality { name: Tier; scale: number; msaa: number; gi: number; gs: number; ssr: number; ss: number; lights: number; shadow: number; rain: number; crowd: number; bloom: number; far: number; lod: number; leaves: number; parts: number }
+export type Tier = "min" | "low" | "medium" | "high" | "ultra";
+export const QUALITY: Record<Tier, Quality> = {
+  min: { name: "min", scale: 0.7, msaa: 0, gi: 0, gs: 3, ssr: 0, ss: 3, lights: 2, shadow: 256, rain: 220, crowd: 14, bloom: 3, far: 48, lod: 5, leaves: 60, parts: 45 },
+  low: { name: "low", scale: 0.85, msaa: 0, gi: 0, gs: 3, ssr: 9, ss: 3, lights: 3, shadow: 512, rain: 450, crowd: 18, bloom: 4, far: 58, lod: 9, leaves: 140, parts: 80 },
+  medium: { name: "medium", scale: 1.1, msaa: 0, gi: 5, gs: 2.75, ssr: 12, ss: 2.25, lights: 4, shadow: 1024, rain: 800, crowd: 26, bloom: 4, far: 66, lod: 13, leaves: 240, parts: 130 },
+  high: { name: "high", scale: 1.6, msaa: 4, gi: 10, gs: 2, ssr: 26, ss: 1.6, lights: 6, shadow: 2048, rain: 1600, crowd: 38, bloom: 5, far: 82, lod: 22, leaves: 420, parts: 300 },
+  ultra: { name: "ultra", scale: 2.4, msaa: 4, gi: 16, gs: 2, ssr: 34, ss: 1.3, lights: 6, shadow: 2048, rain: 2400, crowd: 48, bloom: 5, far: 100, lod: 34, leaves: 420, parts: 420 },
 };
 const VS = `varying vec2 v; void main(){ v=position.xy*.5+.5; gl_Position=vec4(position.xy,0.,1.); }`;
 const COMMON = /* glsl */ `varying vec2 v; uniform sampler2D tDepth; uniform mat4 uIP,uCW,uP; uniform vec2 uRes; uniform float uFrame;
@@ -31,19 +34,27 @@ export class Pipeline {
   private g = { tDepth: { value: null as THREE.Texture | null }, uIP: { value: new THREE.Matrix4() }, uP: { value: new THREE.Matrix4() }, uCW: { value: new THREE.Matrix4() }, uRes: { value: new THREE.Vector2() }, uFrame: { value: 0 } };
   /** Depth of the opaque scene, for soft particles. */
   depth = this.g.tDepth; res = this.g.uRes; invProj = this.g.uIP;
-  constructor(public r: THREE.WebGLRenderer, public q: Quality) {
+  constructor(public r: THREE.WebGLRenderer, public q: Quality) { this.packed = this.canPack();
     const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.tri = new THREE.Mesh(geo); this.tri.frustumCulled = false; this.sc.add(this.tri);
   }
+  private packed = false;
+  private canPack(): boolean {
+    const g = this.r.getContext() as WebGL2RenderingContext; if (!g.getExtension("EXT_color_buffer_float")) return false;
+    const t = g.createTexture(), f = g.createFramebuffer(); g.bindTexture(g.TEXTURE_2D, t); g.texStorage2D(g.TEXTURE_2D, 1, g.R11F_G11F_B10F, 4, 4); g.bindFramebuffer(g.FRAMEBUFFER, f); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t, 0);
+    const ok = g.checkFramebufferStatus(g.FRAMEBUFFER) === g.FRAMEBUFFER_COMPLETE; g.bindFramebuffer(g.FRAMEBUFFER, null); g.deleteFramebuffer(f); g.deleteTexture(t); this.r.resetState(); return ok;
+  }
   setup(w: number, h: number, q: Quality) {
     if (this.m && q === this.q) { // only the size changed: keep the compiled shaders
-      const s = (t: THREE.WebGLRenderTarget, k: number) => t.setSize(Math.max(2, (w / k) | 0), Math.max(2, (h / k) | 0)); s(this.main, 1); s(this.hdr, 1); s(this.ldr, 1); if (q.gi) { s(this.ao, q.gs); s(this.ao2, q.gs); } s(this.ssr, q.ss); s(this.vol, 2.5); this.down.forEach((t, i) => s(t, 2 ** (i + 1))); this.g.uRes.value.set(this.main.width, this.main.height); return;
+      const s = (t: THREE.WebGLRenderTarget, k: number) => t.setSize(Math.max(2, (w / k) | 0), Math.max(2, (h / k) | 0)); s(this.main, 1); s(this.hdr, 1); s(this.ldr, 1); if (q.gi) { s(this.ao, q.gs); s(this.ao2, q.gs); } s(this.ssr, q.ss); s(this.vol, 3); this.down.forEach((t, i) => s(t, 2 ** (i + 1))); this.g.uRes.value.set(this.main.width, this.main.height); return;
     }
     this.q = q; this.dispose();
     const rt = (W: number, H: number, type: THREE.TextureDataType = THREE.HalfFloatType, o: THREE.RenderTargetOptions = {}) => new THREE.WebGLRenderTarget(Math.max(2, W | 0), Math.max(2, H | 0), { type, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, ...o });
-    this.main = rt(w, h, THREE.HalfFloatType, { depthBuffer: true, samples: q.msaa }); this.main.depthTexture = new THREE.DepthTexture(this.main.width, this.main.height, THREE.UnsignedIntType);
-    this.hdr = rt(w, h); this.ldr = rt(w, h, THREE.UnsignedByteType); const hw = w / q.gs, hh = h / q.gs; this.ao = rt(q.gi ? hw : 2, q.gi ? hh : 2); this.ao2 = rt(q.gi ? hw : 2, q.gi ? hh : 2);
-    this.ssr = rt(w / q.ss, h / q.ss); this.vol = rt(w / 2.5, h / 2.5); this.down = []; for (let i = 1; i <= q.bloom; i++) this.down.push(rt(w >> i, h >> i));
+    // colour without alpha fits in 32 bits instead of 64, which halves the memory traffic on phones
+    const P: [THREE.TextureDataType, THREE.RenderTargetOptions] = this.packed ? [THREE.UnsignedInt101111Type, { format: THREE.RGBFormat }] : [THREE.HalfFloatType, {}];
+    this.main = rt(w, h, P[0], { ...P[1], depthBuffer: true, samples: q.msaa }); this.main.depthTexture = new THREE.DepthTexture(this.main.width, this.main.height, THREE.UnsignedIntType);
+    this.hdr = rt(w, h, ...P); this.ldr = rt(w, h, THREE.UnsignedByteType); const hw = w / q.gs, hh = h / q.gs; this.ao = rt(q.gi ? hw : 2, q.gi ? hh : 2); this.ao2 = rt(q.gi ? hw : 2, q.gi ? hh : 2);
+    this.ssr = rt(w / q.ss, h / q.ss); this.vol = rt(w / 3, h / 3, ...P); this.down = []; for (let i = 1; i <= q.bloom; i++) this.down.push(rt(w >> i, h >> i, ...P));
     this.g.tDepth.value = this.main.depthTexture; this.g.uRes.value.set(this.main.width, this.main.height); const G = this.g, T = (t: THREE.Texture | null = null) => ({ value: t });
     this.m = {
       gi: mat(COMMON + `uniform sampler2D tCol; void main(){ float d=dep(v); if(d>=1.){ gl_FragColor=vec4(0.,0.,0.,1.); return; } vec3 p=vpos(v,d),n=vnor(v,p); float a0=ign(gl_FragCoord.xy)*6.2832,occ=0.; vec3 gi=vec3(0.); float R=1.9;
@@ -54,11 +65,11 @@ export class Pipeline {
       ssr: mat(COMMON + PUDDLE + `uniform sampler2D tCol; uniform float uFlash,uFar;
         void main(){ gl_FragColor=vec4(0.); float d=dep(v); vec3 p=vpos(v,min(d,.9999)); if(-p.z>uFar) return; vec3 w=(uCW*vec4(p,1.)).xyz; float pm=puddleMask(w.xz); vec4 gn=texture2D(uNoise,w.xz*.043); vec2 rn=texture2D(uNoise,w.xz*1.9).xw-.5; if(d>=1.||w.y>.2||w.y<-.2) return; vec3 n=vnor(v,p); vec3 wn=mat3(uCW)*n; if(wn.y<.86) return;
           float cu=step(.08,w.y); float pud=pm*mix(1.,.55,cu); float wet=mix(.16+.26*uRain,1.,pud); float dist=-p.z;
-          vec2 rp=ripples(w.xz)*pud*.10; float j=ign(gl_FragCoord.xy+uFrame*0.); vec2 rough=rn*mix(.075,.004,pud)/(1.+dist*.05); vec3 N=normalize(mat3(viewMatrix)*normalize(vec3(rp.x+rough.x,1.,rp.y+rough.y)));
+          vec2 rp=pud>.02?ripples(w.xz)*pud*.10:vec2(0.); float j=ign(gl_FragCoord.xy+uFrame*0.); vec2 rough=rn*mix(.075,.004,pud)/(1.+dist*.05); vec3 N=normalize(mat3(viewMatrix)*normalize(vec3(rp.x+rough.x,1.,rp.y+rough.y)));
           vec3 V=normalize(p),R=reflect(V,N); float fr=.03+.97*pow(1.-max(0.,dot(-V,N)),5.); float st=.18+dist*.02,t=st*(.4+j); vec2 hit=vec2(-1.); float pt=0.;
           for(int i=0;i<STEPS;i++){ vec3 s=p+R*t; if(s.z>-.1) break; vec4 c=uP*vec4(s,1.); vec2 q=c.xy/c.w*.5+.5; if(q.x<0.||q.x>1.||q.y<0.||q.y>1.) break; float sz=linz(dep(q)),dz=sz-s.z; if(dz>.008*dist+.01&&dz<st*1.6+t*.12){ float a=pt,b=t; for(int k=0;k<4;k++){ float m=(a+b)*.5; s=p+R*m; c=uP*vec4(s,1.); q=c.xy/c.w*.5+.5; if(linz(dep(q))>s.z) b=m; else a=m; } hit=q; break; } pt=t; st*=GROW; t+=st; }
           vec3 col=vec3(0.); float k=0.; if(hit.x>=0.){ vec2 e=smoothstep(vec2(0.),vec2(.09),hit)*smoothstep(vec2(0.),vec2(.05,.02),1.-hit); k=e.x*e.y; col=min(texture2D(tCol,hit).rgb,vec3(7.)); }
-          gl_FragColor=vec4(col,k)*clamp(fr*3.2,.0,1.)*wet; }`, { ...G, tCol: T(this.main.texture), uNoise: U.uNoise, uTime: U.uTime, uRain: U.uRain, uFlash: U.uFlash, uFar: U.uFar, viewMatrix: { value: new THREE.Matrix4() } }, { STEPS: q.ssr, GROW: 1 }),
+          gl_FragColor=vec4(col,k)*clamp(fr*3.2,.0,1.)*wet; }`, { ...G, tCol: T(this.main.texture), uNoise: U.uNoise, uTime: U.uTime, uRain: U.uRain, uFlash: U.uFlash, uFar: U.uFar, viewMatrix: { value: new THREE.Matrix4() } }, { STEPS: Math.max(1, q.ssr), GROW: 1 }),
       // light scattered by the wet air, at a fraction of the resolution because it is smooth
       vol: mat(COMMON + `uniform sampler2D uNoise; uniform float uTime,uRain,uFar,uHead; uniform vec4 uLamps[LN]; uniform vec3 uLampCol,uHeadPos,uHeadDir,uCam;
         float scat(vec3 o,vec3 r,vec3 l,float d){ vec3 q=o-l; float b=dot(r,q),c=dot(q,q); float s=1./sqrt(max(c-b*b,.02)); return s*(atan((d+b)*s)-atan(b*s)); }
@@ -69,11 +80,11 @@ export class Pipeline {
       comp: mat(COMMON + `uniform sampler2D tCol,tAO,tSSR,tVol,uNoise; uniform float uTime,uRain,uFar; uniform vec3 uCam; ${SKY}
         void main(){ vec3 c=texture2D(tCol,v).rgb; float d=dep(v); bool sky=d>=1.; vec3 p=vpos(v,min(d,.99999)); vec3 r=(uCW*vec4(p,1.)).xyz-uCam; float L=length(r),far=sky?1.:smoothstep(.42,.97,length(r.xz)/uFar); r/=L;
           if(!sky){ \n#ifdef AO\n vec4 a=texture2D(tAO,v); float lum=dot(c,vec3(.3,.6,.1)); c*=mix(a.a,1.,smoothstep(1.2,4.,lum)); vec3 alb=c/(max(max(c.r,c.g),c.b)+.03); c+=a.rgb*(alb*.34+.03); \n#endif\n
-            vec4 s=texture2D(tSSR,v); c=c*(1.-s.a*.55)+s.rgb; }
+            \n#ifdef SSR\n vec4 s=texture2D(tSSR,v); c=c*(1.-s.a*.55)+s.rgb; \n#endif\n }
           float n=.75+.5*texture2D(uNoise,(uCam.xz+r.xz*min(L,26.))*.018+uTime*.006).r,dens=(.0135+.011*uRain)*exp(-uCam.y*.06)*n; float wd=pow(max(0.,dot(normalize(r.xz),normalize(vec2(-.6,-.8)))),2.); vec3 fc=mix(vec3(.034,.042,.062),vec3(.135,.066,.046),wd*.8)+vec3(.20,.23,.32)*uFlash;
           if(!sky){ float hd=abs(r.y)>.002?(1.-exp(-r.y*L*.09))/(r.y*L*.09):1.; c=mix(c,fc,1.-exp(-L*dens*clamp(hd,0.,1.6))); }
           if(far>0.){ float hd=abs(r.y)>.002?(1.-exp(-r.y*90.*.09))/(r.y*90.*.09):1.; float f=(1.-exp(-90.*dens*clamp(hd,0.,1.6)))*mix(.04,.66,exp(-max(r.y,0.)*5.)); c=mix(c,mix(skyCol(r),fc,f),far); }
-          gl_FragColor=vec4(c+texture2D(tVol,v).rgb,1.); }`, { ...G, tCol: T(this.main.texture), tAO: T(this.ao2.texture), tSSR: T(this.ssr.texture), tVol: T(this.vol.texture), uCam: this.uCam, ...U, uBolt: BOLT.dir, uBoltSeed: BOLT.seed, uBoltOn: BOLT.on }, q.gi ? { AO: 1 } : {}),
+          c+=texture2D(tVol,v).rgb; gl_FragColor=vec4(c*(1.+(ign(gl_FragCoord.xy)-.5)*.03),1.); }`, { ...G, tCol: T(this.main.texture), tAO: T(this.ao2.texture), tSSR: T(this.ssr.texture), tVol: T(this.vol.texture), uCam: this.uCam, ...U, uBolt: BOLT.dir, uBoltSeed: BOLT.seed, uBoltOn: BOLT.on }, { ...(q.gi ? { AO: 1 } : {}), ...(q.ssr ? { SSR: 1 } : {}) } as Record<string, number>),
       down: mat(`varying vec2 v; uniform sampler2D t; uniform vec2 e; uniform float k; void main(){ vec3 c=vec3(0.); c+=texture2D(t,v+e*vec2(-1.,-1.)).rgb; c+=texture2D(t,v+e*vec2(1.,-1.)).rgb; c+=texture2D(t,v+e*vec2(-1.,1.)).rgb; c+=texture2D(t,v+e).rgb; c*=.25; if(k>0.){ float l=max(max(c.r,c.g),c.b); c*=max(0.,l-.75)/max(l,1e-4); c/=1.+max(0.,l)*.06; } gl_FragColor=vec4(c,1.); }`, { t: T(), e: { value: new THREE.Vector2() }, k: { value: 0 } }),
       up: mat(`varying vec2 v; uniform sampler2D t; uniform vec2 e; void main(){ vec3 c=texture2D(t,v).rgb*4.; for(int i=0;i<4;i++){ vec2 o=vec2(i<2?-1.:1.,i==0||i==2?-1.:1.); c+=texture2D(t,v+e*o).rgb; c+=2.*texture2D(t,v+e*(i<2?vec2(o.x*(i==0?1.:-1.),0.):vec2(0.,i==2?1.:-1.))).rgb; } gl_FragColor=vec4(c/16.,1.); }`, { t: T(), e: { value: new THREE.Vector2() } }),
       film: mat(`varying vec2 v; uniform sampler2D t,b; uniform float uFilm,uTime,uDamage; uniform vec2 uRes;
@@ -99,7 +110,7 @@ export class Pipeline {
     g.uIP.value.copy(cam.projectionMatrixInverse); g.uP.value.copy(cam.projectionMatrix); g.uCW.value.copy(cam.matrixWorld); (m.ssr.uniforms.uV!.value as THREE.Matrix4).copy(cam.matrixWorldInverse); this.uCam.value.copy(cam.position);
     const auto = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false;
     if (this.q.gi) { this.pass(m.gi, this.ao); this.pass(m.blur, this.ao2); }
-    this.pass(m.ssr, this.ssr); this.pass(m.vol, this.vol); this.pass(m.comp, this.hdr);
+    if (this.q.ssr) this.pass(m.ssr, this.ssr); this.pass(m.vol, this.vol); this.pass(m.comp, this.hdr);
     r.autoClear = false; r.setRenderTarget(this.hdr); r.render(this.fx, cam); r.autoClear = true;
     let src: THREE.WebGLRenderTarget = this.hdr; for (let i = 0; i < this.down.length; i++) { m.down.uniforms.t!.value = src.texture; (m.down.uniforms.e!.value as THREE.Vector2).set(0.75 / src.width, 0.75 / src.height); m.down.uniforms.k!.value = i === 0 ? 1 : 0; this.pass(m.down, this.down[i]!); src = this.down[i]!; }
     m.up.blending = THREE.AdditiveBlending; m.up.transparent = true; r.autoClear = false;

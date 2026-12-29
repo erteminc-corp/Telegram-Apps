@@ -89,6 +89,25 @@ def thunder(seed, near):
     if near: y += filt(g.normal(size=n), 'high', 500) * np.exp(-t * 7) * .5 * (1 + (g.random(n) > .997) * 4)
     y *= np.clip((7 - t) / 2, 0, 1); return np.tanh(y / abs(y).max() * 2) * .9
 bank['thunder'] += [thunder(3, True), thunder(5, False)]
+# running feet on wet asphalt
+def steps(kind, i): return load(f'{AD}/actor/singlesteps/{sorted(q for q in os.listdir(AD + "/actor/singlesteps") if q.startswith(kind))[i]}')
+for i in range(6):
+    a = steps('fs_rock', i); b = steps('fs_sand', i); n = max(len(a), len(b)); y = np.zeros(n); y[:len(a)] += a / abs(a).max(); y[:len(b)] += .5 * filt(b / abs(b).max(), 'high', 1500); add('step', y[:int(.35 * R)], .1)
+def shot(seed):
+    g = np.random.default_rng(seed); n = int(.9 * R); t = np.arange(n) / R; w = g.normal(size=n)
+    y = w * np.exp(-t * 260) * 1.6 + filt(w, 'low', 1800) * np.exp(-t * 34) * 1.5 + filt(w, 'low', 260) * np.exp(-t * 11) * 2.4 + np.sin(2 * np.pi * (95 * t - 70 * t**2)) * np.exp(-t * 16)
+    for d, a in ((.09, .5), (.17, .34), (.31, .2)): k = int(d * R); y[k:] += filt(y[:-k], 'low', 1400) * a
+    return np.tanh(y * .9)
+for i in (1, 2, 3): add('shot', reverb(shot(i), 2.2, .45, lp=2600, seed=i), .12)
+def glass(seed):
+    g = np.random.default_rng(seed); n = int(1.3 * R); t = np.arange(n) / R; y = filt(g.normal(size=n), 'high', 2500) * np.exp(-t * 28)
+    for k in range(70):
+        s = g.exponential(.16); u = np.clip(t - s, 0, None); y += (t > s) * np.sin(2 * np.pi * g.uniform(2200, 9000) * u) * np.exp(-u * g.uniform(18, 70)) * g.uniform(.05, .35)
+    return y
+for i in (4, 5, 6): add('glass', reverb(glass(i), .6, .2, lp=7000), .12)
+t = np.arange(int(.62 * R)) / R; y = np.zeros(len(t)) # heartbeat, with overtones a phone speaker can play
+for q, a in ((0, 1), (.24, .75)): u = np.clip(t - q, 0, None); y += (t >= q) * a * (np.sin(2 * np.pi * (58 * u - 20 * u**2)) + .5 * np.sin(2 * np.pi * 116 * u) + .3 * np.sin(2 * np.pi * 190 * u) * np.exp(-u * 20)) * np.exp(-u * 15) * (1 - np.exp(-u * 400))
+add('heart', y, .2)
 x = load(f'{SP}/misc_cineboom.flac'); bank['boom'] = [np.tanh(1.3 * x[:int(5 * R)] / abs(x).max()) * np.clip(np.linspace(5, 0, len(x[:int(5 * R)])), 0, 1)]
 x = load(f'{SP}/misc_crow.flac'); add('crow', reverb(x, 1.5, .4), .1)
 # --- sprite
@@ -96,7 +115,7 @@ idx, parts, pos = {}, [], 0
 for c, xs in bank.items():
     for x in xs:
         idx.setdefault(c, []).append([round(pos / R, 4), round(len(x) / R, 4)]); g = np.zeros(int(.12 * R)); parts += [x, g]; pos += len(x) + len(g)
-mp3('sprite', np.concatenate(parts), 88); print('sprite', pos / R)
+mp3('sprite', np.concatenate(parts), 104); print('sprite', pos / R)
 # --- weather
 rn = sorted(glob.glob(f'{AD}/ambient/weather/rain*')); print(rn, [len(load(p)) / R for p in rn])
 r1 = periodic(load(rn[0]), 18); r1 /= np.sqrt((r1**2).mean()); 
@@ -104,9 +123,9 @@ drops = np.zeros(len(r1)) # drops on a metal roof
 for _ in range(900):
     p = rng.integers(len(drops)); n = 1500; f = rng.uniform(900, 3200); k = np.sin(2 * np.pi * f * np.arange(n) / R) * np.exp(-np.arange(n) / rng.uniform(80, 260)) * rng.exponential(.5)
     drops[(p + np.arange(n)) % len(drops)] += k
-loop('rain', np.tanh(r1 * .11 + drops * .16), 80)
+rm = np.tanh(r1 * .11 + drops * .16); loop('rain', np.stack([rm, np.roll(rm, len(rm) * 5 // 11)]), 112)
 w = load(sorted(glob.glob(f'{AD}/ambient/weather/wind_*') + glob.glob(f'{AD}/ambient/weather/windstorm*'))[0]); print('wind', len(w) / R)
-w = periodic(w, min(20, len(w) / R - 3)); loop('wind', np.tanh(w / np.sqrt((w**2).mean()) * .12), 56)
+w = periodic(w, min(20, len(w) / R - 3)); wm = np.tanh(w / np.sqrt((w**2).mean()) * .12); loop('wind', np.stack([wm, np.roll(wm, len(wm) * 3 // 7)]), 72)
 # --- distant panic: screams, alarms, sirens far away
 n = 40 * R; bed = np.zeros(n)
 voices = bank['manScream'] + bank['womanScream'] * 2 + bank['zombie']
@@ -126,7 +145,10 @@ def engine(rpm, load_, sec=3.0):
         for f, d, a in [(58, 26, 1), (112, 38, .8), (190, 55, .5), (410, 90, .28 * load_), (900, 160, .16 * load_)]: y += a * amp[c] * jit * np.exp(-tt * d) * np.sin(2 * np.pi * f * tt)
     nz = np.fft.irfft(np.fft.rfft(g.normal(size=n)) * (lambda f: np.exp(-((f - 700) / 900)**2))(np.fft.rfftfreq(n, 1 / R)), n)
     y += nz / nz.std() * .10 * (1 + np.sin(2 * np.pi * ph * 3)) * load_; y += .12 * np.sin(2 * np.pi * ph * 12) ; return np.tanh(y / y.std() * .55) * .5
-loop('engineLow', engine(900, .5), 96); loop('engineHigh', engine(2700, 1.2), 96)
+# four rpm layers so that none is stretched far; the overtones keep the engine audible on small speakers
+def layer(rpm, load_):
+    y = engine(rpm, load_); n = len(y); F = np.fft.rfftfreq(n, 1 / R); d = np.fft.irfft(np.fft.rfft(np.tanh(y * 5)) * np.exp(-((F - 620) / 520)**2), n); y = y + d * (.35 + .25 * load_); return np.tanh(y / y.std() * .3) * .8
+for i, (rpm, ld) in enumerate([(850, .45), (1600, .8), (2600, 1.1), (3900, 1.35)]): loop(f'engine{i}', layer(rpm, ld), 96)
 # --- music: 96 s, stereo, exactly periodic
 T = 96; n = T * R; t = np.arange(n) / R
 def per(f): return round(f * T) / T

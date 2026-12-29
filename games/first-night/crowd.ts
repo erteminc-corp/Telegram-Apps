@@ -2,7 +2,7 @@
 // Poses are computed on the CPU for a 17-bone rig and sent as a bone texture.
 import * as THREE from "three";
 import { peopleMeta } from "./assets";
-import { CURB, SW, VIEW, blockRect, collide, colOf, groundY, rayWall, rowOf, seen, shadowOnly, xStreet, xWidth, zStreet, zWidth } from "./city";
+import { CURB, SW, VIEW, blockOnWay, blockRect, wayTo, collide, colOf, groundY, rayWall, rowOf, seen, shadowOnly, xStreet, xWidth, zStreet, zWidth } from "./city";
 import { U } from "./materials";
 import { angDiff, clamp, damp, hash, lerp, pick, rng, smooth } from "./util";
 
@@ -12,9 +12,9 @@ const PARENT = [-1, PEL, SPI, CHE, NEC, CHE, UAL, LAL, CHE, UAR, LAR, PEL, THL, 
 type State = "walk" | "flee" | "wander" | "chase" | "attack" | "caught" | "turn" | "fly" | "down";
 export interface Agent {
   body: number; zombie: boolean; state: State; x: number; y: number; z: number; yaw: number; spd: number; want: number; phase: number; t: number; seed: number; runner: boolean; cw: number;
-  vx: number; vy: number; vz: number; rx: number; ry: number; rz: number; wx: number; wy: number; wz: number; blood: number; scale: number; foe: Agent | null; voice: number; dead: boolean; crawl: boolean; pal: Float32Array; tx: number; tz: number; turn: number; hitCd: number;
+  vx: number; vy: number; vz: number; rx: number; ry: number; rz: number; wx: number; wy: number; wz: number; blood: number; scale: number; foe: Agent | null; voice: number; dead: boolean; crawl: boolean; pal: Float32Array; tx: number; tz: number; turn: number; hitCd: number; nav: number; px: number; pz: number; free: boolean; stuck: number; hold: number;
 }
-export interface CrowdEvents { hit(a: Agent, speed: number): void; scream(a: Agent, kind: "panic" | "caught"): void; groan(a: Agent, attack: boolean): void; claw(a: Agent): void; turned(a: Agent): void }
+export interface CrowdEvents { hit(a: Agent, speed: number): void; scream(a: Agent, kind: "panic" | "caught"): void; groan(a: Agent, attack: boolean): void; claw(a: Agent): void; step(a: Agent): void; turned(a: Agent): void }
 export interface CarBody { x: number; z: number; yaw: number; vx: number; vz: number; speed: number; hl: number; hw: number }
 
 type M = Float32Array; // 3x4 row-major
@@ -74,7 +74,7 @@ export class Crowd {
     p.set([s[0]!, s[1]!, s[2]!, a.blood, t[0]! * k, t[1]! * k, t[2]! * k, a.seed * 7.3 % 1, q[0]! * k, q[1]! * k, q[2]! * k, a.zombie ? 1 : 0, h[0]!, h[1]!, h[2]!, r()]);
   }
   private make(x: number, z: number, zombie: boolean): Agent {
-    const r = this.r, a: Agent = { body: Math.floor(r() * this.near.length), zombie, state: zombie ? "wander" : "walk", x, y: groundY(x, z), z, yaw: r() * 6.28, spd: 0, want: 0, phase: r() * 6.28, t: r() * 4, seed: r(), runner: zombie && r() < 0.16 + this.heat * 0.25, cw: r() < 0.5 ? 1 : -1, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, blood: zombie ? 0.25 + r() * 0.75 : 0, scale: 0.95 + r() * 0.1, foe: null, voice: 1 + r() * 6, dead: false, crawl: zombie && r() < 0.07, pal: new Float32Array(16), tx: x, tz: z, turn: 0, hitCd: 0 };
+    const r = this.r, a: Agent = { body: Math.floor(r() * this.near.length), zombie, state: zombie ? "wander" : "walk", x, y: groundY(x, z), z, yaw: r() * 6.28, spd: 0, want: 0, phase: r() * 6.28, t: r() * 4, seed: r(), runner: zombie && r() < 0.16 + this.heat * 0.25, cw: r() < 0.5 ? 1 : -1, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, blood: zombie ? 0.25 + r() * 0.75 : 0, scale: 0.95 + r() * 0.1, foe: null, voice: 1 + r() * 6, dead: false, crawl: zombie && r() < 0.07, pal: new Float32Array(16), tx: x, tz: z, turn: 0, hitCd: 0, nav: 0, px: x, pz: z, free: true, stuck: 0, hold: 0 };
     this.palette(a); this.agents.push(a); return a;
   }
   clear() { this.agents.length = 0; }
@@ -108,6 +108,14 @@ export class Crowd {
     const side = [a.z - (b.z0 - o), b.x1 + o - a.x, b.z1 + o - a.z, a.x - (b.x0 - o)].map(Math.abs); const s = side.indexOf(Math.min(...side)); k = a.cw > 0 ? (s + 1) % 4 : s; const t = c[k]!; a.tx = t[0]; a.tz = t[1];
     if (Math.hypot(a.x - a.tx, a.z - a.tz) < 0.9) { const u = c[(k + a.cw + 4) % 4]!; a.tx = u[0]; a.tz = u[1]; }
   }
+  /** Heading to run in: away from danger, but only where the street is open. */
+  private open(a: Agent, dx: number, dz: number): [number, number] {
+    let best = -9, bx = dx, bz = dz; const hx = Math.sin(a.yaw), hz = Math.cos(a.yaw), base = Math.atan2(dx, dz);
+    for (let k = 0; k < 12; k++) { const q = base + (k / 12) * Math.PI * 2, x = Math.sin(q), z = Math.cos(q), w = rayWall(a.x, a.z, x, z, 9), s = x * dx + z * dz + Math.min(1, (w - 0.6) / 7) * 1.5 + (x * hx + z * hz) * 0.35; if (s > best) { best = s; bx = x * Math.max(1, w - 0.7); bz = z * Math.max(1, w - 0.7); } }
+    return [a.x + bx, a.z + bz];
+  }
+  /** Parked cars people walk around. */
+  cars: { x: number; z: number; yaw: number }[] = [];
   update(dt: number, car: CarBody, active: boolean) {
     const n = this.agents.length, fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), r = this.r;
     for (let i = 0; i < n; i++) {
@@ -146,14 +154,21 @@ export class Crowd {
         // --- civilians
         let ax = 0, az = 0, danger = 0; for (const q of this.agents) if (q.zombie && !q.dead && q.state !== "turn") { const dx = a.x - q.x, dz = a.z - q.z, d = Math.hypot(dx, dz); if (d < 11 && d > 0.01) { const k = (11 - d) / 11; ax += (dx / d) * k; az += (dz / d) * k; danger += k; } }
         const closing = (car.vx * -cdx + car.vz * -cdz) / (cd || 1); if (cd < 16 && closing > 4 && Math.abs(lx) < 3) { const s = Math.sign(lx || a.cw), k = 1.6; ax += fz * s * k; az += -fx * s * k; danger += k; }
-        if (danger > 0.12) { if (a.state !== "flee" && a.voice < 3) { this.ev.scream(a, "panic"); a.voice = 5 + r() * 6; } a.state = "flee"; a.t = 0; const l = Math.hypot(ax, az) || 1; tx = a.x + (ax / l) * 6; tz = a.z + (az / l) * 6; a.tx = tx; a.tz = tz; } else if (a.state === "flee" && a.t > 5) a.state = "walk";
-        a.voice -= dt; if (a.state === "flee") { a.want = 4.3 + a.seed * 1.4; turnRate = 7; if (a.t > 0.1 && Math.hypot(tx - a.x, tz - a.z) < 1.5) { a.tx = a.x + Math.sin(a.yaw) * 8; a.tz = a.z + Math.cos(a.yaw) * 8; } if (a.voice < 0) { a.voice = 4 + r() * 8; if (cd < 45) this.ev.scream(a, "panic"); } }
+        if (danger > 0.12) { if (a.state !== "flee" && a.voice < 3) { this.ev.scream(a, "panic"); a.voice = 5 + r() * 6; } a.state = "flee"; a.t = 0; if (a.nav <= 0 || Math.hypot(a.tx - a.x, a.tz - a.z) < 1) { const l = Math.hypot(ax, az) || 1; [a.tx, a.tz] = this.open(a, ax / l, az / l); } tx = a.tx; tz = a.tz; } else if (a.state === "flee" && a.t > 5) a.state = "walk";
+        a.voice -= dt; if (a.state === "flee") { a.want = 4.3 + a.seed * 1.4; turnRate = 7; if (a.t > 0.1 && Math.hypot(tx - a.x, tz - a.z) < 1.5) { [a.tx, a.tz] = this.open(a, Math.sin(a.yaw), Math.cos(a.yaw)); } if (a.voice < 0) { a.voice = 4 + r() * 8; if (cd < 45) this.ev.scream(a, "panic"); } }
         else { a.want = 1.3 + a.seed * 0.4; if (Math.hypot(tx - a.x, tz - a.z) < 1 || a.t > 1.5) { a.t = 0; this.corner(a); } }
       }
-      a.yaw += clamp(angDiff(Math.atan2(tx - a.x, tz - a.z), a.yaw), -turnRate * dt, turnRate * dt); a.spd = damp(a.spd, a.want, 5, dt);
+      // --- walk around buildings instead of into them
+      a.nav -= dt; if (a.nav <= 0 || (!a.free && Math.hypot(a.px - a.x, a.pz - a.z) < 0.5)) { a.nav = 0.22 + r() * 0.12; const held = !a.free && (a.hold -= 0.28) > 0 && Math.hypot(a.px - a.x, a.pz - a.z) > 0.5 && !blockOnWay(a.x, a.z, a.px, a.pz, 0.3), w = wayTo(a.x, a.z, tx, tz); if (w.free || !held) { a.px = w.x; a.pz = w.z; a.free = w.free; a.hold = 3; } }
+      if (!a.free) { tx = a.px; tz = a.pz; turnRate = Math.max(turnRate, 5); }
+      const da = angDiff(Math.atan2(tx - a.x, tz - a.z), a.yaw); a.yaw += clamp(da, -turnRate * dt, turnRate * dt); a.spd = damp(a.spd, a.want * (a.want > 2 ? Math.max(0.35, Math.cos(Math.min(1.5, Math.abs(da)))) : 1), 5, dt);
       let sx = 0, sz = 0; for (let k = 0; k < n; k++) if (k !== i) { const q = this.agents[k]!, dx = a.x - q.x, dz = a.z - q.z, d2 = dx * dx + dz * dz; if (d2 < 0.36 && d2 > 1e-5 && !q.dead && q.state !== "fly" && q !== a.foe && q.foe !== a) { const d = Math.sqrt(d2); sx += (dx / d) * (0.6 - d); sz += (dz / d) * (0.6 - d); } }
-      const mv = a.spd * dt * (a.zombie && !a.runner && !a.crawl ? 0.7 + 0.5 * Math.abs(Math.sin(a.phase)) : 1); a.x += Math.sin(a.yaw) * mv + sx * 4 * dt; a.z += Math.cos(a.yaw) * mv + sz * 4 * dt; const q = { x: a.x, z: a.z }; if (collide(q, 0.38)) { a.x = q.x; a.z = q.z; if (a.state === "wander") a.t += dt * 6; }
-      a.phase += mv * (a.crawl ? 5 : a.spd > 3 ? 2.35 : 3.9) / a.scale; a.y = damp(a.y, groundY(a.x, a.z), 14, dt);
+      const mv = a.spd * dt * (a.zombie && !a.runner && !a.crawl ? 0.7 + 0.5 * Math.abs(Math.sin(a.phase)) : 1); a.x += Math.sin(a.yaw) * mv + sx * 4 * dt; a.z += Math.cos(a.yaw) * mv + sz * 4 * dt; const ox = a.x - Math.sin(a.yaw) * mv, oz = a.z - Math.cos(a.yaw) * mv;
+      for (const w of this.cars) { const ex = a.x - w.x, ez = a.z - w.z; if (ex * ex + ez * ez > 9) continue; const c = Math.cos(w.yaw), s = Math.sin(w.yaw), u = ex * c - ez * s, v = ex * s + ez * c, pu = 1.2 - Math.abs(u), pv = 2.5 - Math.abs(v); if (pu <= 0 || pv <= 0) continue; const du = pu < pv ? pu * Math.sign(u || 1) : Math.sign(u || 1) * mv * 0.8, dv = pu < pv ? 0 : pv * Math.sign(v || 1); a.x += du * c + dv * s; a.z += -du * s + dv * c; }
+      const q = { x: a.x, z: a.z }, wn = { x: 0, z: 0 }; if (collide(q, 0.38, wn)) { a.x = q.x; a.z = q.z; if (a.state === "wander") a.t += dt * 6; const side = Math.sin(a.yaw) * wn.z - Math.cos(a.yaw) * wn.x >= 0 ? 1 : -1; if (Math.sin(a.yaw) * wn.x + Math.cos(a.yaw) * wn.z < 0) a.yaw += clamp(angDiff(Math.atan2(wn.z * side, -wn.x * side), a.yaw), -9 * dt, 9 * dt); }
+      // legs follow the distance really covered, and whoever makes no headway picks another way
+      const gone = Math.min(mv, Math.hypot(a.x - ox, a.z - oz)); a.stuck = mv > 0.005 && gone < mv * 0.35 ? a.stuck + dt : Math.max(0, a.stuck - dt * 2); if (a.stuck > 0.4) { a.stuck = 0; a.nav = 0; if (a.state === "wander") a.t = 99; else if (a.state === "walk") { a.cw = -a.cw; this.corner(a); } }
+      const foot = Math.floor(a.phase / Math.PI); a.phase += Math.max(gone, mv * 0.25) * (a.crawl ? 5 : a.spd > 3 ? 2.35 : 3.9) / a.scale; a.y = damp(a.y, groundY(a.x, a.z), 14, dt); if (cd < 20 && a.spd > 2.4 && Math.floor(a.phase / Math.PI) !== foot) this.ev.step(a);
     }
   }
   /** Builds the bone rows for the people in view. */
