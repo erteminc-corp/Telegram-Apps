@@ -88,6 +88,8 @@ func ceiling(x: float, z: float, y: float) -> float:
 	var s := span(x, z, 0); var d := absf(x - s.y)
 	if s.x == OVER and d < GAP[OVER] and y < H - 1.2: return H - .5
 	if s.x == UNDER and d < GAP[UNDER] and y < -1.2: return -.45
+	var j := row_of(z)
+	for q: Array in plan(col_of(x, j), j).roof: var b: Vector4 = q[0]; if x > b.x and x < b.z and z > b.y and z < b.w and y < float(q[1]) - 1.5: return q[1]
 	return INF
 
 func z_width(j: int) -> float:
@@ -127,15 +129,87 @@ func block(i: int, j: int) -> Vector4:
 		_rects[k] = v
 	return v
 
-## Blocks whose walls could touch a circle of radius r.
-func near(x: float, z: float, r: float) -> Array[Vector4]:
-	var out: Array[Vector4] = []
-	var m := r + SW
-	for j in range(row_of(z - m), row_of(z + m) + 1):
-		for i in range(col_of(x - m, j), col_of(x + m, j) + 1):
-			var b := block(i, j)
-			if x > b.x - m and x < b.z + m and z > b.y - m and z < b.w + m: out.append(b)
-	return out
+enum { OLD, PANEL, WORKS, CENTRE, HOUSES } ## kinds of district
+enum { BUILT, PARK, PARKING, FUEL, CHURCH, SITE, MARKET, POLICE, YARD } ## what stands on a block
+const LOTS := [[CHURCH, PARK, MARKET, POLICE], [PARK, PARKING, FUEL, MARKET], [SITE, YARD, FUEL, YARD], [POLICE, PARKING, SITE, PARK], [CHURCH, PARK, FUEL, MARKET]]
+
+## District of a block: patches of about three by three blocks with ragged edges.
+func style(i: int, j: int) -> int:
+	var a := floori((i + 1 + (U.hash4(i, j, 21, town_seed) - .5) * 1.1) / 3.0); var b := floori((j + 1 + (U.hash4(i, j, 22, town_seed) - .5) * 1.1) / 3.0)
+	if a == 0 and b == 0: return OLD
+	var h := U.hash4(a, b, 20, town_seed); return OLD if h < .24 else PANEL if h < .44 else WORKS if h < .60 else CENTRE if h < .82 else HOUSES
+
+var _plans := {}
+## What stands on a block: kind, style, solid (stops everything), low (stops cars and walkers, not the eye),
+## thin (posts and trunks), roof ([rect, height] of canopies), items ([name, x, z, turn, ...] for the builder).
+func plan(i: int, j: int) -> Dictionary:
+	var k := i * 65536 + j; var v: Variant = _plans.get(k)
+	if v == null:
+		if _plans.size() > 3000: _plans.clear()
+		v = _draft(i, j); _plans[k] = v
+	return v
+
+func _draft(i: int, j: int) -> Dictionary:
+	var b := block(i, j); var st := style(i, j); var r := U.Rng.new(int(U.hash4(i, j, 23, town_seed) * 4294967295.0)); var w := b.z - b.x; var d := b.w - b.y; var cx := (b.x + b.z) / 2; var cz := (b.y + b.w) / 2
+	var o := {kind = BUILT, style = st, solid = [] as Array[Vector4], low = [] as Array[Vector4], thin = [] as Array[Vector4], roof = [], items = []}
+	if r.next() < .34 and w > 24 and d > 24 and not (i in [-1, 0] and j in [-1, 0]): o.kind = r.pick(LOTS[st])
+	var at := func(x: float, z: float, a: float, c: float) -> Vector4: return Vector4(x - a / 2, z - c / 2, x + a / 2, z + c / 2)
+	var side := 1.0 if r.next() < .5 else -1.0
+	match o.kind:
+		BUILT: o.solid.append(b)
+		PARK:
+			o.low.append(at.call(cx, cz, 4.4, 4.4)); o.items.append([&"fountain", cx, cz, 0.0])
+			for q in mini(16, int(w * d / 85)):
+				var x := lerpf(b.x + 1.5, b.z - 1.5, r.next()); var z := lerpf(b.y + 1.5, b.w - 1.5, r.next())
+				if absf(x - cx) < 3.4 or absf(z - cz) < 3.4: continue
+				o.thin.append(at.call(x, z, .5, .5)); o.items.append([&"tree", x, z, r.next()])
+		PARKING:
+			o.low.append(at.call(cx - w * .2 * side, cz, 10.6, 2.6)); o.items.append([&"bus", cx - w * .2 * side, cz, PI / 2, 1.0])
+			for e: float in [-.25, .25]: o.thin.append(at.call(cx + w * e, cz + 3.0, .4, .4)); o.items.append([&"mast", cx + w * e, cz + 3.0, 0.0])
+			var bx := b.z - 2.5 if side > 0 else b.x + 2.5; o.solid.append(at.call(bx, b.y + 2.5, 3.0, 3.0)); o.items.append([&"booth", bx, b.y + 2.5, 0.0])
+		FUEL:
+			var sz := b.w - 4.5 if side > 0 else b.y + 4.5; var sw := minf(w - 6, 18.0); o.solid.append(at.call(cx, sz, sw, 8.0)); o.items.append([&"store", cx, sz, 0.0 if side < 0 else PI, sw]); var z := cz - side * 3.5; o.roof.append([at.call(cx, z, 15.0, 8.0), 4.7]); o.items.append([&"canopy", cx, z, 0.0])
+			for e: float in [-5.0, 5.0]: o.low.append(at.call(cx + e, z, 1.3, 3.6)); o.items.append([&"pump", cx + e, z, 0.0]); for q: float in [-1.0, 1.0]: o.thin.append(at.call(cx + e, z + q * 2.6, .45, .45))
+			var px := b.x + 1.6; o.thin.append(at.call(px, cz - side * (d / 2 - 1.6), .9, .4)); o.items.append([&"pylon", px, cz - side * (d / 2 - 1.6), 0.0])
+		CHURCH:
+			var l := minf(d - 12, 20.0); o.solid.append(at.call(cx, cz + 3, 10.0, l)); o.items.append([&"nave", cx, cz + 3, 0.0, l]); var tz := cz + 3 - l / 2 - 2.6; o.solid.append(at.call(cx, tz, 5.4, 5.4)); o.items.append([&"tower", cx, tz, 0.0])
+			for e: float in [-1.0, 1.0]:
+				for q in 2: var x := cx + e * (w / 2 - 2.0 - r.next() * 1.5); var z := lerpf(b.y + 2, b.w - 2, (q + r.next()) / 2); o.thin.append(at.call(x, z, .5, .5)); o.items.append([&"tree", x, z, r.next()])
+		SITE:
+			var nx := clampi(int((w - 8) / 6.5), 2, 4); var nz := clampi(int((d - 8) / 6.5), 2, 3); var ax := (nx - 1) * 6.5; var az := (nz - 1) * 6.5; o.items.append([&"frame", cx, cz, 0.0, nx, nz]); o.roof.append([at.call(cx, cz, ax + 1.6, az + 1.6), 3.7])
+			for q in nx: for e in nz: o.thin.append(at.call(cx - ax / 2 + q * 6.5, cz - az / 2 + e * 6.5, .55, .55))
+			var mx := b.x + 2.2 if side > 0 else b.z - 2.2; o.low.append(at.call(mx, b.w - 2.2, 2.0, 2.0)); o.items.append([&"crane", mx, b.w - 2.2, r.next() * TAU]); var hx := b.x + 4.2 if side < 0 else b.z - 4.2; o.solid.append(at.call(hx, b.y + 1.6, 6.1, 2.5)); o.items.append([&"cabin", hx, b.y + 1.6, 0.0])
+		MARKET:
+			var nx := int((w - 3) / 7.6); var nz := int((d - 3) / 6.8)
+			for q in nx: for e in nz:
+				if r.next() < .16: continue
+				var x := cx + (q - (nx - 1) / 2.0) * 7.6; var z := cz + (e - (nz - 1) / 2.0) * 6.8; o.low.append(at.call(x, z, 3.2, 1.7)); o.items.append([&"stall", x, z, r.next()])
+		POLICE:
+			var l := d * .46; var z := cz + side * (d / 2 - l / 2); o.solid.append(at.call(cx, z, w, l)); o.items.append([&"police", cx, z, 0.0 if side < 0 else PI, w, l]); var fz := z - side * (l / 2 + 7.5)
+			for e: float in [-1.0, 1.0]: var x := cx + e * w * .22; o.low.append(at.call(x, fz - side * 2.5, 4.2, 1.0)); o.items.append([&"bags", x, fz - side * 2.5, 0.0])
+			o.low.append(at.call(b.x + 5.5, fz, 7.2, 2.6)); o.items.append([&"truck", b.x + 5.5, fz, PI / 2]); o.low.append(at.call(b.z - 4.0, fz, 5.4, 4.4)); o.items.append([&"tent", b.z - 4.0, fz, 0.0]); o.thin.append(at.call(cx, fz, .4, .4)); o.items.append([&"flag", cx, fz, 0.0])
+		YARD:
+			var nx := int((w - 2) / 8.2); var nz := int((d - 1) / 7.2)
+			for q in nx: for e in nz:
+				if r.next() < .26: continue
+				var x := cx + (q - (nx - 1) / 2.0) * 8.2; var z := cz + (e - (nz - 1) / 2.0) * 7.2; var up := 1 + int(r.next() * 2.6); var a: Vector4 = at.call(x, z, 6.1, 2.5)
+				if up > 1: o.solid.append(a)
+				else: o.low.append(a)
+				o.items.append([&"boxes", x, z, r.next(), up])
+	# hulks in the street: only in the half of it that belongs to this block, and only where there is room to pass
+	if not (absi(i) < 2 and absi(j) < 2):
+		var hz := z_width(j) / 2 - SW; var zc := z_street(j); var h := r.next(); var big: StringName = r.pick([&"bus", &"bus", &"truck", &"boxes"] if st != WORKS else [&"truck", &"boxes", &"boxes"]); var l: float = {bus = 10.6, truck = 7.2, boxes = 6.1}[String(big)]
+		if hz > 3.4 and h < (.55 if avenue(j) else .30):
+			var x := lerpf(b.x + l / 2, b.z - l / 2, r.next()); var z := zc + hz - 1.65; var free := absf(x - roundi(x / (COL * 3)) * COL * 3) > RUN + l or not avenue(j)
+			for e: float in [-.5, -.25, 0.0, .25, .5]: free = free and open(x + e * l, z - 1.4) and open(x + e * l, z)
+			if free: o.low.append(at.call(x, z, l, 2.6)); o.items.append([big, x, z, PI / 2, 1.0] if big != &"boxes" else [big, x, z, r.next(), 1])
+	return o
+
+## Everything that stops a wheel or a foot near a point.
+func _stops(i: int, j: int) -> Array:
+	var p := plan(i, j); var a: Variant = p.get("all")
+	if a == null: a = p.solid + p.low + p.thin; p.all = a
+	return a
 
 ## Height of the surface something at height y stands on.
 func ground(x: float, z: float, y := 0.0) -> float:
@@ -189,26 +263,26 @@ func collide(p: Vector2, r: float, y := 0.0) -> Vector2:
 	var j1 := row_of(p.y + r)
 	for j in range(j0, j1 + 1):
 		for i in range(col_of(p.x - r, j), col_of(p.x + r, j) + 1):
-			var b := block(i, j)
-			if p.x <= b.x - r or p.x >= b.z + r or p.y <= b.y - r or p.y >= b.w + r: continue
-			var c := Vector2(clampf(p.x, b.x, b.z), clampf(p.y, b.y, b.w))
-			var d := p - c
-			var l := d.length()
-			if l >= r: continue
-			if l < 1e-4: # the centre is inside: leave through the nearest wall
-				var e0 := p.x - b.x
-				var e1 := b.z - p.x
-				var e2 := p.y - b.y
-				var e3 := b.w - p.y
-				var m := minf(minf(e0, e1), minf(e2, e3))
-				if m == e0: n = Vector2(-1, 0); p.x = b.x - r
-				elif m == e1: n = Vector2(1, 0); p.x = b.z + r
-				elif m == e2: n = Vector2(0, -1); p.y = b.y - r
-				else: n = Vector2(0, 1); p.y = b.w + r
-			else:
-				n = d / l
-				p = c + n * r
-			hit = true
+			for b: Vector4 in _stops(i, j):
+				if p.x <= b.x - r or p.x >= b.z + r or p.y <= b.y - r or p.y >= b.w + r: continue
+				var c := Vector2(clampf(p.x, b.x, b.z), clampf(p.y, b.y, b.w))
+				var d := p - c
+				var l := d.length()
+				if l >= r: continue
+				if l < 1e-4: # the centre is inside: leave through the nearest wall
+					var e0 := p.x - b.x
+					var e1 := b.z - p.x
+					var e2 := p.y - b.y
+					var e3 := b.w - p.y
+					var m := minf(minf(e0, e1), minf(e2, e3))
+					if m == e0: n = Vector2(-1, 0); p.x = b.x - r
+					elif m == e1: n = Vector2(1, 0); p.x = b.z + r
+					elif m == e2: n = Vector2(0, -1); p.y = b.y - r
+					else: n = Vector2(0, 1); p.y = b.w + r
+				else:
+					n = d / l
+					p = c + n * r
+				hit = true
 	return _rails(p, r, y)
 
 ## Parameter 0..1 at which a segment enters a box, or 2 when it misses.
@@ -237,9 +311,11 @@ func blocked_way(x: float, z: float, tx: float, tz: float, r: float) -> bool:
 	var m := r + SW
 	for j in range(row_of(minf(z, tz) - m), row_of(maxf(z, tz) + m) + 1):
 		for i in range(col_of(minf(x, tx) - m, j), col_of(maxf(x, tx) + m, j) + 1):
-			var b := block(i, j)
-			var t := enter(x, tx - x, b.x - r, b.z + r, z, tz - z, b.y - r, b.w + r)
-			if t < best: best = t; _way = b; found = true
+			var q := plan(i, j)
+			for l: Array[Vector4] in [q.solid, q.low]:
+				for b in l:
+					var t := enter(x, tx - x, b.x - r, b.z + r, z, tz - z, b.y - r, b.w + r)
+					if t < best: best = t; _way = b; found = true
 	return found
 
 ## Next point to walk to: the target, or the corner of the block in the way. z = 1 when free.
@@ -264,8 +340,7 @@ func ray(x: float, z: float, dx: float, dz: float, far: float) -> float:
 	var best := 1.0
 	for j in range(row_of(minf(z, tz) - SW), row_of(maxf(z, tz) + SW) + 1):
 		for i in range(col_of(minf(x, tx) - SW, j), col_of(maxf(x, tx) + SW, j) + 1):
-			var b := block(i, j)
-			best = minf(best, enter(x, tx - x, b.x, b.z, z, tz - z, b.y, b.w))
+			for b: Vector4 in plan(i, j).solid: best = minf(best, enter(x, tx - x, b.x, b.z, z, tz - z, b.y, b.w))
 	return best * far
 
 ## A block with everything that belongs to it, for the distance at which it is built.

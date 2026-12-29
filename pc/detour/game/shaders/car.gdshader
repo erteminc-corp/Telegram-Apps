@@ -1,9 +1,9 @@
 shader_type spatial;
 // The whole car in one draw: the vertex colour's alpha carries the number of the material.
 #include "common.gdshaderinc"
-uniform vec4 part_c[15]; // colour, roughness
-uniform vec4 part_e[15]; // glow, metalness
-uniform float part_d[15]; // takes dirt
+uniform vec4 part_c[24]; // colour, roughness
+uniform vec4 part_e[24]; // glow, metalness
+uniform float part_d[24]; // takes dirt
 uniform float grime = .25;
 uniform float blood = 0.;
 uniform float damage = 0.;
@@ -38,6 +38,9 @@ void fragment() {
 	ROUGHNESS = mix(mix(mix(cc.a, .85, mud), .16, bl), .06, drops * .8);
 	METALLIC = max(ce.a * (1. - mud), scratch * .7) * (1. - bl);
 	if (mi == 0) { CLEARCOAT = (1. - mud) * .8; CLEARCOAT_ROUGHNESS = .08; }
+	if (mi > 14 && mi != 17 && mi != 18 && mi != 21) { // grain of vinyl, leather and cloth
+		vec4 g1 = texture(noise_tex, (op.xy + op.zz * vec2(.7, .3)) * (mi == 15 ? 26. : 11.)), g2 = texture(noise_tex, op.zy * 2.3 + op.x); NORMAL = normalize(NORMAL + (g1.xyz - .5) * (mi == 16 ? .22 : .30)); ALBEDO *= .78 + .44 * g2.g; ROUGHNESS = clamp(ROUGHNESS + (g2.r - .5) * .35, .1, 1.);
+	}
 	EMISSION = ce.rgb;
 	AO = COLOR.r;
 }

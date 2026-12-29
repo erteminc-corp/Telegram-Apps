@@ -72,3 +72,11 @@ g_wind={
 "type": "vec2",
 "value": Vector2(1, 0.3)
 }
+g_car={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 1)
+}
+g_room={
+"type": "vec4",
+"value": Vector4(0, 0, 0, -99)
+}

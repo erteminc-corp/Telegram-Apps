@@ -8,7 +8,8 @@ signal landed(speed: float)
 
 const LOOK := { ## colour, roughness, metalness, glow colour, glow, takes dirt
 	paint = [0x65764c, .27, .2, 0, 0, 1], trim = [0x141516, .62, 0, 0, 0, 1], steel = [0x3a3c3f, .38, .75, 0, 0, 1], chrome = [0xaeb2b6, .16, 1, 0, 0, 0], glass = [0x0c1112, .03, 0, 0, 0, 0], lamp = [0xd8dcd8, .1, 0, 0xfff0d0, 7, 0], tail = [0x5a0605, .2, 0, 0xff1208, 1.6, 0], amber = [0xa04a08, .2, 0, 0xff7a10, .25, 0],
-	tire = [0x131314, .78, 0, 0, 0, 1], fabric = [0x3a3026, .95, 0, 0, 0, 0], canvas = [0x5a4d32, .95, 0, 0, 0, 1], red = [0x7a1410, .45, 0, 0, 0, 1], led = [0xffffff, .2, 0, 0xdfeaff, 1.2, 0], plate = [0xb8b8b0, .5, 0, 0, 0, 1], dark = [0x0c0c0d, .75, 0, 0, 0, 0]}
+	tire = [0x131314, .78, 0, 0, 0, 1], fabric = [0x3a3026, .95, 0, 0, 0, 0], canvas = [0x5a4d32, .95, 0, 0, 0, 1], red = [0x7a1410, .45, 0, 0, 0, 1], led = [0xffffff, .2, 0, 0xdfeaff, 1.2, 0], plate = [0xb8b8b0, .5, 0, 0, 0, 1], dark = [0x0c0c0d, .75, 0, 0, 0, 0],
+	dash = [0x2a2826, .72, 0, 0, 0, 0], leather = [0x3a2418, .52, 0, 0, 0, 0], liner = [0x4c4840, .95, 0, 0, 0, 0], dial = [0xc8d8c0, .6, 0, 0xb8ffc8, .55, 0], needle = [0xd04018, .5, 0, 0xff5a20, 1.1, 0], carpet = [0x1c1a18, 1, 0, 0, 0, 0], mirror = [0x9aa0a6, .04, 1, 0, 0, 0]}
 const PAINTS := [0x65764c, 0x7a1512, 0x27415f, 0xb9b4a4, 0x17181a, 0xb0661a, 0x8a8f94, 0x3f2a4d, 0x1d4a3c, 0xc9c9c4, 0x8f3b12, 0x2b7f86]
 const RIMS := [0xaeb2b6, 0x1b1c1e, 0xa8842c, 0x8a1814, 0xd8d8d2, 0x2c4d74]
 const LIGHTS := [0xffe8c7, 0xf4f8ff, 0xffd24a, 0xbfe0ff]
@@ -62,10 +63,13 @@ var _wheels: Array[Node3D] = []; var _spin: Array[MeshInstance3D] = []; var _coi
 var _pitch := 0.0; var _vp := 0.0; var _roll := 0.0; var _vr := 0.0; var _turn := 0.0; var _pvf := 0.0; var _pg := [0.0, 0.0, 0.0, 0.0]; var _fall := 0.0
 var _names: Array; var _glow: Array = []; var _radius := .4; var _t := 0.0
 var _noise: Texture2D; var _beam: Texture2D
+var driver := Driver.new(); var inside := false ## seen from the driver's seat
+var _hull: MeshInstance3D; var _pane: MeshInstance3D; var _cabin: MeshInstance3D; var _rim: Node3D; var _hands: Node3D; var _needles: Array[MeshInstance3D] = []; var _wipers: Array[MeshInstance3D] = []; var _drops: ShaderMaterial; var _lamp: OmniLight3D; var _arc := 0.0; var _wipe := 0.0; var _dirty := 1.0; var _show_rpm := .2; var _sway := Vector2.ZERO; var _eye := Vector3.ZERO; var _ev := Vector3.ZERO
+signal wiped
 var _dents: Array = []; var _lamp_ok := [1.0, 1.0]; var _axles: Array
 
 func setup(noise: Texture2D, beam: Texture2D) -> void:
-	_noise = noise; _beam = beam; add_child(body); use("jeep")
+	_noise = noise; _beam = beam; add_child(body); driver.set_meta("keep", true); body.add_child(driver); use("jeep")
 
 func use(which: String) -> void:
 	if which == id: return
@@ -79,17 +83,69 @@ func use(which: String) -> void:
 	var c: Array = []; var d := PackedFloat32Array()
 	for n: String in _names: var l: Array = LOOK[n]; var q := Color.hex(int(l[0]) << 8 | 255).srgb_to_linear(); c.append(Vector4(q.r, q.g, q.b, l[1])); d.append(l[5]); var g := Color.hex(int(l[3]) << 8 | 255).srgb_to_linear() * float(l[4]); _glow.append(Vector4(g.r, g.g, g.b, l[2]))
 	mat.set_shader_parameter("part_c", c); mat.set_shader_parameter("part_e", _glow); mat.set_shader_parameter("part_d", d); _wheel_mat = mat.duplicate(); _wheel_mat.set_shader_parameter("wheel", true)
-	_mesh(m.body, mat, body); _glass = ShaderMaterial.new(); _glass.shader = load("res://shaders/glass_car.gdshader"); _glass.set_shader_parameter("noise_tex", _noise); _mesh(m.glass, _glass, body).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hull = _mesh(m.body, mat, body); _glass = ShaderMaterial.new(); _glass.shader = load("res://shaders/glass_car.gdshader"); _glass.set_shader_parameter("noise_tex", _noise); _pane = _mesh(m.glass, _glass, body); _pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; _furnish(m)
 	for k in _axles.size() * 2:
 		var w := Node3D.new(); var s := 1.0 if k % 2 == 0 else -1.0; w.position = Vector3(track * s, _radius, -float(_axles[k >> 1])); add_child(w); _wheels.append(w); var flip := Node3D.new(); w.add_child(flip); var i := _mesh(m.wheel, _wheel_mat, flip); _spin.append(i)
 		if s < 0: flip.rotation.y = PI
 		var coil := MeshInstance3D.new(); coil.mesh = _coil(); add_child(coil); _coils.append(coil); coil.layers = 2; coil.position = Vector3((track - .30) * s, _radius, -float(_axles[k >> 1]))
 	for s: float in [-1.0, 1.0]:
 		var p: Array = info.lamps; var l := SpotLight3D.new(); l.position = Vector3(float(p[0]) * s, p[1], maxf(p[2], float(info.bumper[1]) + .08)); l.rotation = Vector3(-.085, PI + s * .02, 0); l.light_color = Color(1, .91, .78); l.light_energy = 95; l.spot_range = 62; l.spot_angle = 36; l.spot_attenuation = 1.15; l.light_projector = _beam; l.shadow_enabled = Conf.v.shadow > 0; l.shadow_bias = .06; l.shadow_normal_bias = 1.2; l.light_size = .06; l.light_volumetric_fog_energy = .22; l.light_specular = .8; l.light_cull_mask = 0xFFFFF; body.add_child(l); head.append(l)
-	var moon := OmniLight3D.new(); moon.position = Vector3(.6, info.half[1] * .5 + 2.4, -float(info.half[1]) * .7); moon.light_color = Color(.62, .74, 1); moon.omni_range = 6.5; moon.light_energy = 1.1; moon.light_specular = .3; moon.light_volumetric_fog_energy = 0; moon.light_cull_mask = 2; body.add_child(moon) # so that the car reads in a dark street
+	var moon := OmniLight3D.new(); moon.position = Vector3(.6, info.half[1] * .5 + 2.4, -float(info.half[1]) * .7); moon.light_color = Color(.62, .74, 1); moon.omni_range = 6.5; moon.light_energy = 1.1; moon.light_specular = .3; moon.light_volumetric_fog_energy = 0; moon.light_cull_mask = 2; body.add_child(moon); _moon = moon # so that the car reads in a dark street
 	tail = OmniLight3D.new(); tail.position = Vector3(0, info.tail[1], -float(info.tail[2]) - .1); tail.light_color = Color(1, .10, .05); tail.omni_range = 7; tail.light_energy = .6; tail.light_specular = .04; tail.light_volumetric_fog_energy = 2; body.add_child(tail)
 	heal(0); stats({}); look({})
 	for n in find_children("*", "MeshInstance3D", true, false): n.layers = 2
+
+## Everything inside: trim, wheel with two hands on it, needles, wipers and the driver.
+func _furnish(m: Dictionary) -> void:
+	_needles.clear(); _wipers.clear(); _cabin = _mesh(m.cabin, mat, body); _drops = ShaderMaterial.new(); _drops.shader = load("res://shaders/glass_in.gdshader"); _drops.set_shader_parameter("noise_tex", _noise); var st: Array = info.steer
+	_rim = Node3D.new(); _rim.position = Vector3(st[0], st[1], st[2]); _rim.basis = Basis(Vector3.RIGHT, -float(info.tilt)); body.add_child(_rim); var w := _mesh(m.steer, mat, _rim); w.name = "wheel"; _hands = Node3D.new(); _rim.add_child(_hands)
+	for s: float in [1.0, -1.0]:
+		var h := _mesh(m.hand, mat, _hands); h.name = "l" if s > 0 else "r"; var b := Basis(Vector3.UP, -.20 if s > 0 else PI + .20); h.transform = Transform3D(b * Basis.from_scale(Vector3(1, 1, s)), b * Vector3(info.rim, 0, 0))
+	for d: Dictionary in info.dials: var n := _mesh(m.needle, mat, body); var p: Array = d.at; n.position = Vector3(p[0], p[1], p[2]); n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; _needles.append(n)
+	for q: Array in info.wipers: var n := _mesh(m.wiper, mat, body); n.position = Vector3(q[0], q[1], q[2]); _wipers.append(n)
+	if m.has("pane"): var p := _mesh(m.pane, _drops, body); p.name = "pane"; p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var v := PackedVector3Array(); for q: Array in info.wipers: v.append(Vector3(q[0], q[1], q[3]))
+	while v.size() < 2: v.append(Vector3(0, -9, .1))
+	_drops.set_shader_parameter("arm", v); _drops.set_shader_parameter("lean", float(info.lean)); _lamp = OmniLight3D.new(); var l: Array = info.light; _lamp.position = Vector3(l[0], l[1], l[2]); _lamp.light_color = Color(1, .86, .62); _lamp.omni_range = 1.7; _lamp.light_energy = .16; _lamp.light_specular = .3; _lamp.light_volumetric_fog_energy = 0; _lamp.light_cull_mask = 2; body.add_child(_lamp); driver.sit(info); view(inside)
+
+## Switches between the street's and the driver's view of the car.
+func view(on: bool) -> void:
+	inside = on; var alone: bool = info.has("alone"); var e: Array = info.eye; _eye = Vector3(e[0], e[1], e[2]); driver.show_head(not on)
+	_hull.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if on and alone else GeometryInstance3D.SHADOW_CASTING_SETTING_ON; _pane.visible = not (on and alone); _pane.material_override = _drops if on else _glass
+	for n: Node3D in [_cabin, _rim, driver] + _needles + _wipers + ([body.get_node("pane")] if alone else []): n.visible = on or not alone
+	var clear := on or alone; _lamp.visible = on or not alone; _cabin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if clear else GeometryInstance3D.SHADOW_CASTING_SETTING_ON; _lamp.light_energy = .32 if alone else .16
+	if _moon: _moon.light_energy = .12 if on else 1.1
+
+## Where the driver's eyes are; the head lags behind the car a little. `look` turns it.
+func eye(dt: float, look: Vector2) -> Transform3D:
+	var want := Vector3(-_sway.x * .006, 0, -_sway.y * .005) - Vector3(0, clampf(vy, -4, 4) * .010, 0); _ev += ((want - _eye_off) * 90 - _ev * 13) * dt; _eye_off += _ev * dt; _eye_off = _eye_off.limit_length(.07); var t := body.global_transform; var side := clampf(absf(look.x) - 1.2, 0, 1.5)
+	var b := t.basis * Basis(Vector3.UP, look.x) * Basis(Vector3.RIGHT, look.y + .10) * Basis(Vector3.UP, PI); return Transform3D(b.orthonormalized(), t * (_eye + _eye_off + Vector3(-signf(look.x) * side * .05, 0, side * .05)))
+var _moon: OmniLight3D; var _eye_off := Vector3.ZERO; var _was := 0.0
+
+func _dress(dt: float, along: float, across: float, brake: float) -> void:
+	_sway = _sway.lerp(Vector2(across, along), 1 - exp(-6 * dt)); var a := signf(steer) * 1.95 * pow(clampf(absf(steer) / .62, 0, 1), .62); _arc = U.damp(_arc, a, 14, dt); _rim.get_node("wheel").rotation.y = _arc; _hands.rotation.y = clampf(_arc, -.8, .8)
+	if not driver.visible: return
+	var k: Transform3D = _rim.transform * _hands.transform; var wrist := Vector3(.066, .100, .010); driver.pose(clampf(steer * .9, -.5, .5), k * (_hands.get_node("l").transform * wrist), k * (_hands.get_node("r").transform * wrist), gas, brake, clampf(-_sway.x * .012, -.12, .12)); _show_rpm = U.damp(_show_rpm, rpm, 12, dt)
+	for i in _needles.size():
+		var d: Dictionary = info.dials[i]; var v := 0.0
+		match String(d.kind):
+			"speed": v = absf(speed) * 3.6 / float(d.top)
+			"rpm": v = .13 + _show_rpm * .72
+			"fuel": v = .62 + sin(_t * .7) * .004 - _sway.x * .004
+			"hp": v = .35 + (1 - health) * .6
+		_needles[i].basis = Basis(Vector3.RIGHT, float(d.tilt)) * Basis(Vector3.BACK, lerpf(d.a0, d.a1, clampf(v, 0, 1.03))) * Basis.from_scale(Vector3.ONE * float(d.r))
+
+## The wipers run while it rains: now and then in a drizzle, without a stop in a downpour.
+func wipe(dt: float, rain: float) -> void:
+	_dirty = minf(1, _dirty + dt * (.12 + rain * .8)); var going := _wipe > 0 or rain > .08
+	if going:
+		var was := _wipe; _wipe += dt * (.72 if rain < .6 else .95)
+		if was <= 0 or (was < .5 and _wipe >= .5): wiped.emit()
+		if _wipe >= .5 and was < .5: _dirty = 0
+		if _wipe >= 1: _wipe = (-1.6 * (1 - rain / .5) if rain < .5 else 0.0) if rain > .08 else 0.0
+	var s := (.5 - .5 * cos(maxf(0, _wipe) * TAU)); var a := lerpf(-1.42, .34, s)
+	for n in _wipers: n.basis = Basis(Vector3.RIGHT, -float(info.lean)) * Basis(Vector3.BACK, a)
+	_drops.set_shader_parameter("sweep", Vector3(a, _dirty, rain))
 
 func _mesh(m: Mesh, k: Material, to: Node3D) -> MeshInstance3D:
 	var i := MeshInstance3D.new(); i.mesh = m; i.material_override = k; i.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC; to.add_child(i); return i
@@ -167,7 +223,7 @@ func heal(k: float) -> void:
 func _show_dents() -> void:
 	var a := _dents.duplicate()
 	while a.size() < DENTS: a.append(Vector4(0, -99, 0, 0))
-	mat.set_shader_parameter("dent", a); _glass.set_shader_parameter("dent", a)
+	mat.set_shader_parameter("dent", a); _glass.set_shader_parameter("dent", a); _drops.set_shader_parameter("dent", a)
 
 static func _rough(px: float, pz: float) -> float:
 	return .011 * sin(px * 1.9 + pz * .7) * sin(pz * 2.3 - px * .4) + .016 * smoothstep(.93, 1.0, sin(px * .83 + 1.3) * sin(pz * .71)) * -1.5
@@ -206,6 +262,7 @@ func tick(dt: float, in_steer: float, in_gas: float, in_brake: float, handbrake:
 	while ng < 4 and av / top > G[ng] + (0.0 if ng >= gear else -.03): ng += 1
 	if ng != gear: shifted.emit(); gear = ng
 	var want: float = .16 + clampf((av / top - G[gear - 1] * .72) / (minf(1.4, G[gear]) - G[gear - 1] * .72), 0, 1) * .72 + in_gas * (.12 + .2 * (1 - on)); rpm = U.damp(rpm, want, 6.0 if in_gas > 0 else 3.5, dt)
+	_dress(dt, clampf((speed - _was) / maxf(dt, 1e-3), -13, 10), yr * speed, in_brake); _was = speed
 	glow("tail", 9.0 if braking else 1.6); tail.light_energy = 3.2 if braking else .6
 
 ## Four springs carry the body: it dives, squats, leans in bends, bounces over kerbs and leaves the ground.

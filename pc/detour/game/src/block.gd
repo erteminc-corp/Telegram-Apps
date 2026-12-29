@@ -37,6 +37,9 @@ var lamps: Array[Lamp] = []
 var spawns: Array[Spawn] = []
 var cars: Array[Spawn] = []
 var kits: Array[Spawn] = [] ## repair boxes
+var beacons: Array[Vector3] = [] ## blue lamps that flash
+var fires: Array[Vector3] = [] ## burning barrels
+var style := 0
 var glows: Array[Vector3] = [] ## lamps in tunnels and under bridges
 var town: Town
 var body: ArrayMesh
@@ -47,7 +50,7 @@ var ready := false
 
 var r: U.Rng
 var brick := Geo.new(); var plaster := Geo.new(); var concrete := Geo.new()
-var detail := Geo.new(); var metal := Geo.new(); var glass := Geo.new(); var sign := Geo.new(); var paving := Geo.new(); var paint := Geo.new(); var shadow := Geo.new(); var road := Geo.new()
+var detail := Geo.new(); var metal := Geo.new(); var glass := Geo.new(); var sign := Geo.new(); var paving := Geo.new(); var paint := Geo.new(); var earth := Geo.new(); var shadow := Geo.new(); var road := Geo.new()
 
 func _init(ii: int, jj: int) -> void:
 	i = ii; j = jj
@@ -138,7 +141,11 @@ func _shutter(f: Geo.Frame, u0: float, u1: float, h: float) -> void:
 func _facade(f: Geo.Frame, w: float, floors: int, wall: Geo, tint: Color, trim: Color, bay: float, ww: float, wh: float, ornate: float) -> void:
 	var h := GF + floors * FH; var t := r.next()
 	var strip := func(u0: float, u1: float, y0: float, y1: float) -> void: f.face(wall, u0, u1, y0, y1, 0, _tint(tint, y0, h), _tint(tint, y1, h))
-	if t < .46 and w > 5.5: _shop(f, w)
+	var tower := style == Town.PANEL
+	if style == Town.CENTRE and w > 5.5: # shop beside shop
+		var m := maxi(1, int(w / 8.5))
+		for k in m: var o := f.at(w * k / m, 0, 0); _shop(Geo.Frame.new(o.x, o.z, f.ax.x, f.ax.z, f.nz.x, f.nz.z), w / m)
+	elif t < (.12 if tower else .46) and w > 5.5: _shop(f, w)
 	elif t < .62 and w > 5.0:
 		var u0 := w / 2 - 1.5; var u1 := w / 2 + 1.5; strip.call(0.0, u0, 0.0, GF); strip.call(u1, w, 0.0, GF); strip.call(u0, u1, 2.9, GF); _shutter(f, u0, u1, 2.6)
 		if u0 > 1.4: _vent(f, u0 - .75, 1.9, h)
@@ -158,15 +165,19 @@ func _facade(f: Geo.Frame, w: float, floors: int, wall: Geo, tint: Color, trim: 
 				while u < u1: f.box(metal, u, u + .018, 1.12, 2.88, .03, .05, BAR, false); u += .15
 				f.box(metal, u0 - .03, u1 + .03, 2.0, 2.03, .025, .055, BAR)
 		if r.next() < .4 and n > 1: _vent(f, ((d + 1) % n) * bw + .32, 2.95, h)
-	var n := maxi(1, int(w / bay)); var bw := w / n; var bal := int(r.next() * n) if r.next() < .55 else -1
+	var n := maxi(1, int(w / bay)); var bw := w / n; var bal := int(r.next() * n) if r.next() < .55 or tower else -1
 	for k in floors:
 		var y := GF + k * FH; var y0 := y + .85; var y1 := minf(y0 + wh, y + FH - .35); strip.call(0.0, w, y, y0); strip.call(0.0, w, y1, y + FH)
 		for q in n:
 			var a := q * bw; var m := a + bw / 2; var u0 := m - ww / 2; var u1 := m + ww / 2; strip.call(a, u0, y0, y1); strip.call(u1, a + bw, y0, y1); _window(wall, f, u0, u1, y0, y1, tint, h, trim, ornate, _pane())
 			if ornate > .6: f.box(detail, u0 - .14, u1 + .14, y1 + .03, y1 + .2, 0, .12, mul(trim, .85))
-			if q == bal: _balcony(f, u0 - .35, u1 + .35, y + .55)
+			if tower and q % 3 == bal % 3: _loggia(f, u0 - .5, u1 + .5, y + .1, tint)
+			elif q == bal: _balcony(f, u0 - .35, u1 + .35, y + .55)
 			elif r.next() < .17: _ac(f, minf(u1 + .1, w - .6), y0 - .8)
-		if ornate > .3: f.box(detail, 0, w, y - .09, y + .09, 0, .09, mul(trim, .7))
+		if tower: # joints between the panels
+			f.box(detail, 0, w, y - .03, y + .03, 0, .015, mul(tint, .45), false)
+			for q in range(1, n): f.box(detail, q * bw - .025, q * bw + .025, y, y + FH, 0, .015, mul(tint, .45), false)
+		elif ornate > .3: f.box(detail, 0, w, y - .09, y + .09, 0, .09, mul(trim, .7))
 	f.box(detail, 0, w, h - .32, h - .1, 0, .26, mul(trim, .75)); f.box(detail, 0, w, h - .1, h + .06, 0, .42, mul(trim, .85))
 	if ornate > .5:
 		var u := .2
@@ -174,9 +185,34 @@ func _facade(f: Geo.Frame, w: float, floors: int, wall: Geo, tint: Color, trim: 
 	strip.call(0.0, w, h, h + .7)
 	var pu := .14 if r.next() < .5 else w - .14; f.pipe(detail, Vector3(pu, .25, .1), Vector3(pu, h - .3, .1), .055, Color(.13, .135, .13)); var hh := 2.0
 	while hh < h: f.box(metal, pu - .08, pu + .08, hh, hh + .05, 0, .17, Color(.2, .2, .2, 0), false); hh += 3
+	if style == Town.CENTRE and r.next() < .6: _neon(f, w * (.2 + r.next() * .6), h)
 	if r.next() < .3: # projecting sign
 		var s := int(r.next() * SIGNS); var uu := (s % 2) / 2.0; var v := (s >> 1) / 8.0; const Y := 4.3; const N0 := .2; const N1 := 1.45; const H := .32; var e := .5 + r.next() * .5; var un := w * (.3 + r.next() * .4); var uv := Vector4(uu, v + .125, uu + .5, v); var c := Color(e, e, e)
 		f.box(detail, un - .05, un + .05, Y - .02, Y + H + .02, N0 - .02, N1 + .02, Color(.05, .05, .05)); sign.quad(f.at(un + .055, Y, N1), f.at(un + .055, Y, N0), f.at(un + .055, Y + H, N0), f.at(un + .055, Y + H, N1), f.ax, uv, c); sign.quad(f.at(un - .055, Y, N0), f.at(un - .055, Y, N1), f.at(un - .055, Y + H, N1), f.at(un - .055, Y + H, N0), -f.ax, uv, c)
+
+## A glazed-in balcony of a panel block, no two alike.
+func _loggia(f: Geo.Frame, u0: float, u1: float, y: float, tint: Color) -> void:
+	const D := 1.0; var c: Color = r.pick([mul(tint, .8), Color(.30, .38, .42), Color(.46, .36, .22), Color(.34, .42, .32), Color(.44, .44, .42)]); f.box(detail, u0, u1, y - .1, y, 0, D, Color(.4, .4, .38)); f.box(detail, u0, u1, y, y + 1.0, D - .06, D, c)
+	for u: float in [u0, u1 - .06]: f.box(detail, u, u + .06, y, y + 1.0, 0, D, c, false)
+	if r.next() < .45: # glazed
+		for k in 5: var u := lerpf(u0, u1 - .05, k / 4.0); f.box(detail, u, u + .05, y + 1.0, y + 2.45, D - .06, D - .01, Color(.5, .5, .48), false)
+		f.box(detail, u0, u1, y + 2.4, y + 2.5, 0, D, Color(.35, .35, .34)); var s := r.next(); var lit := _pane(); glass.quad(f.at(u0, y + 1.0, D - .05), f.at(u1, y + 1.0, D - .05), f.at(u1, y + 2.4, D - .05), f.at(u0, y + 2.4, D - .05), f.nz, Vector4(0, 0, 1, 1), Color(s, lit, 0, 0), Color(s, lit, 0, 0), Vector2(u1 - u0, 1.4))
+	elif r.next() < .5: # washing left out
+		var u := u0 + .15
+		while u < u1 - .4: var w := .28 + r.next() * .3; f.box(detail, u, u + w, y + 1.15 - r.next() * .3, y + 1.9, D - .2, D - .18, mul(r.pick([Color(.7, .7, .68), Color(.45, .14, .12), Color(.18, .26, .42), Color(.6, .5, .3)]), .8), false); u += w + .1
+
+## A tall sign of coloured tubes.
+func _neon(f: Geo.Frame, u: float, h: float) -> void:
+	var c: Color = r.pick([Color(1.0, .08, .10, 0), Color(.08, .55, 1.0, 0), Color(1.0, .30, .05, 0), Color(.15, .95, .45, 0), Color(.9, .12, .8, 0)]); var y0 := 4.6; var y1 := minf(h - .6, y0 + 3.5 + r.next() * 4); var on := 1.0 if r.next() < .75 else .02; c = mul(c, .55 * on)
+	f.box(detail, u - .07, u + .07, y0, y1, .25, 1.35, Color(.04, .04, .045))
+	for s: float in [-1.0, 1.0]:
+		var o := u + s * .085
+		for q: Array in [[y0 + .1, y0 + .16, .32, 1.28], [y1 - .16, y1 - .1, .32, 1.28], [y0 + .1, y1 - .1, .32, .38], [y0 + .1, y1 - .1, 1.22, 1.28]]: _face(sign, f.at(o, q[0], q[2]), f.at(o, q[0], q[3]), f.at(o, q[1], q[3]), f.at(o, q[1], q[2]), f.ax * s, c)
+		var y := y1 - .4; var k := 0
+		while y > y0 + .8: # strokes that look like letters from afar
+			for m in 3: var a := r.next() < .5; var p := .48 + m * .22; _face(sign, f.at(o, y - .5, p), f.at(o, y - .5, p + (.06 if a else .22)), f.at(o, y - (.0 if a else .44), p + (.06 if a else .22)), f.at(o, y - (.0 if a else .44), p), f.ax * s, mul(Color(1, .85, .6, 0), .5 * on))
+			y -= .72; k += 1
+	if on > .5: glows.append(f.at(u, y0, 1.6))
 
 static func sides(b: Vector4) -> Array:
 	return [[Geo.Frame.new(b.x, b.w, 1, 0, 0, 1), b.z - b.x], [Geo.Frame.new(b.z, b.y, -1, 0, 0, -1), b.z - b.x], [Geo.Frame.new(b.z, b.w, 0, -1, 1, 0), b.w - b.y], [Geo.Frame.new(b.x, b.y, 0, 1, -1, 0), b.w - b.y]]
@@ -207,10 +243,21 @@ func _lamp(x: float, z: float, dx: float, dz: float, k: Vector4i) -> void:
 
 func build(town_seed: int, mats: Dictionary) -> void:
 	town = Town.new(town_seed); r = U.Rng.new(int(U.hash4(i, j, 7, town_seed) * 4294967295.0)); var b := town.block(i, j); rect = b; reach = town.extent(i, j); glass.size2 = true
-	var lots: Array[Vector4] = []; _split(b, lots)
+	var plan := town.plan(i, j); style = plan.style; var lots: Array[Vector4] = []
+	if plan.kind == Town.BUILT: _split(b, lots)
+	else: var keep := style; style = Town.OLD; Lots.build(self, plan); style = keep
+	if plan.kind == Town.BUILT and not plan.items.is_empty(): Lots.build(self, plan)
 	for q in lots:
-		var kind := 0 if r.next() < .42 else 1 if r.next() < .7 else 2; var wall: Geo = [brick, plaster, concrete][kind]; var tint: Color = mul(r.pick([BRICK, PLASTER, CONCRETE][kind]), .85 + r.next() * .35); var floors := 2 + int(r.next() * r.next() * 5.5 + r.next() * 1.4)
-		var trim: Color = r.pick([Color(.62, .6, .55), Color(.3, .28, .25), Color(.45, .34, .24), Color(.5, .52, .52)]); var bay := 2.5 + r.next() * .9; var ww := 1.15 + r.next() * .5; var wh := 1.55 + r.next() * .35; var ornate := r.next(); var h := GF + floors * FH; var s := -1; const E := .01
+		if style == Town.HOUSES or (style == Town.WORKS and r.next() < .45): _yard(q, b); continue
+		if style == Town.WORKS: _works(q, b); continue
+		var kind := 0 if r.next() < .42 else 1 if r.next() < .7 else 2
+		if style == Town.PANEL or (style == Town.CENTRE and kind == 0): kind = 2
+		var wall: Geo = [brick, plaster, concrete][kind]; var tint: Color = mul(r.pick([BRICK, PLASTER, CONCRETE][kind]), .85 + r.next() * .35); var floors := 2 + int(r.next() * r.next() * 5.5 + r.next() * 1.4); if style == Town.PANEL: floors = 5 + int(r.next() * 4.5); tint = mul(r.pick([Color(.60, .58, .54), Color(.52, .56, .58), Color(.62, .55, .46), Color(.50, .54, .48)]), .85 + r.next() * .3)
+		if style == Town.CENTRE: floors = 3 + int(r.next() * 5.5)
+
+		var trim: Color = r.pick([Color(.62, .6, .55), Color(.3, .28, .25), Color(.45, .34, .24), Color(.5, .52, .52)]); var bay := 2.5 + r.next() * .9; var ww := 1.15 + r.next() * .5; var wh := 1.55 + r.next() * .35; var ornate := r.next(); if style == Town.PANEL: ornate = .1; bay = 3.2; ww = 1.5; wh = 1.5
+		if style == Town.CENTRE and r.next() < .6: ornate = .05; bay = 2.6; ww = 2.2; wh = 2.1; trim = Color(.12, .13, .14)
+		var h := GF + floors * FH; var s := -1; const E := .01
 		for fw: Array in sides(q):
 			s += 1; var f: Geo.Frame = fw[0]; var w: float = fw[1]
 			var street: bool = [absf(q.w - b.w) < E, absf(q.y - b.y) < E, absf(q.z - b.z) < E, absf(q.x - b.x) < E][s]
@@ -221,6 +268,7 @@ func build(town_seed: int, mats: Dictionary) -> void:
 		for k in 3:
 			var f := Geo.Frame.new(lerpf(q.x + 1, q.z - 1.6, r.next()), lerpf(q.y + 1.6, q.w - 1, r.next()), 1, 0, 0, 1); var t := .8 + r.next() * 1.8; f.box(brick if r.next() < .5 else detail, 0, .8 + r.next() * .6, h, h + .7 + t, -.7, 0, Color(.4, .3, .27), false)
 			if r.next() < .5: f.pipe(detail, Vector3(.3, h + .7 + t, -.35), Vector3(.3, h + 1.5 + t, -.35), .12, Color(.25, .25, .25))
+		if style == Town.CENTRE and r.next() < .4: _board(q, h)
 		if r.next() < .55:
 			var f := Geo.Frame.new(lerpf(q.x + 1, q.z - 1, r.next()), lerpf(q.y + 1, q.w - 1, r.next()), 1, 0, 0, 1); f.pipe(detail, Vector3(0, h, 0), Vector3(0, h + 4, 0), .03, Color(.2, .2, .2), 4)
 			for k in 4: f.pipe(detail, Vector3(-.6 + k * .08, h + 2.6 + k * .4, 0), Vector3(.6 - k * .08, h + 2.6 + k * .4, 0), .018, Color(.2, .2, .2), 3)
@@ -286,10 +334,15 @@ func build(town_seed: int, mats: Dictionary) -> void:
 		if r.next() < .5: _kit(o.x + lx * (.1 + r.next() * .8), zc + side * (hz - .5 - r.next()), 0)
 		else: _kit(xc + side * (hx - .5 - r.next() * .6), o.y + lz * (.15 + r.next() * .7), 0)
 	if town.crossing(i, j) != Town.NONE: _kit(i * Town.COL + (r.next() - .5) * 8, zc + (r.next() - .5) * 3, Town.H if town.crossing(i, j) == Town.OVER else -Town.H)
+	# fires in barrels, where people stood until an hour ago
+	if r.next() < .55:
+		var bx := lerpf(o.x + .5, o.z - .5, r.next()); var f := Geo.Frame.new(bx, o.y + .75, 1, 0, 0, 1)
+		if town.open(bx, o.y): f.pipe(detail, Vector3(0, CURB, 0), Vector3(0, CURB + .85, 0), .28, Color(.22, .10, .06), 12); f.pipe(detail, Vector3(0, CURB + .84, 0), Vector3(0, CURB + .88, 0), .30, Color(.10, .06, .05), 12); fires.append(Vector3(bx, CURB + .9, o.y + .75))
+	Lots.solid(detail)
 	body = ArrayMesh.new()
-	for k: StringName in [&"road", &"brick", &"plaster", &"concrete", &"glass", &"sign", &"paving", &"paint"]: _surface(body, get(k), mats[k])
+	for k: StringName in [&"road", &"earth", &"brick", &"plaster", &"concrete", &"glass", &"sign", &"paving", &"paint"]: _surface(body, get(k), mats.cobble if k == &"road" and style == Town.OLD and U.hash4(i, j, 31, town_seed) < .6 else mats[k])
 	detail_mesh = ArrayMesh.new(); _surface(detail_mesh, detail, mats.detail); metal_mesh = ArrayMesh.new(); _surface(metal_mesh, metal, mats.metal); shadow_mesh = ArrayMesh.new(); _surface(shadow_mesh, shadow, mats.shadow)
-	brick = null; plaster = null; concrete = null; detail = null; metal = null; glass = null; sign = null; paving = null; paint = null; shadow = null; road = null; town = null; ready = true
+	brick = null; plaster = null; concrete = null; detail = null; metal = null; glass = null; sign = null; paving = null; paint = null; earth = null; shadow = null; road = null; town = null; ready = true
 
 func _surface(m: ArrayMesh, g: Geo, mat: Material) -> void:
 	if g.x.is_empty(): return
@@ -305,6 +358,82 @@ func _road(along: bool, type: StringName, t: float, k: float, o: Vector4, zc: fl
 
 func _kit(x: float, z: float, y: float) -> void:
 	_spawn(kits, x, z, &"kit", r.next() * TAU); kits[-1].y = y
+
+## A hoarding on the roof.
+func _board(q: Vector4, h: float) -> void:
+	var x := (q.x + q.z) / 2; var z := (q.y + q.w) / 2; var f := Geo.Frame.new(x, z, 1, 0, 0, 1) if q.z - q.x > q.w - q.y else Geo.Frame.new(x, z, 0, -1, 1, 0); var w := minf(maxf(q.z - q.x, q.w - q.y) * .4, 5.0); var s := int(r.next() * SIGNS); var uu := (s % 2) / 2.0; var v := (s >> 1) / 8.0
+	for u: float in [-w * .8, 0.0, w * .8]: f.pipe(detail, Vector3(u, h, 0), Vector3(u, h + 4.6, 0), .07, Color(.14, .14, .14), 4); f.pipe(detail, Vector3(u, h, -1.4), Vector3(u, h + 3.8, 0), .05, Color(.14, .14, .14), 4)
+	for e: float in [0.0, 1.0]: var g := f if e == 0 else Geo.Frame.new(x, z, -f.ax.x, -f.ax.z, -f.nz.x, -f.nz.z); g.box(detail, -w - .1, w + .1, h + 1.4, h + 4.8, .05, .16, Color(.05, .05, .055)); g.face_uv(sign, -w, w, h + 1.5, h + 4.7, .17, Color(.42, .42, .42), Vector4(uu, v + .125, uu + .5, v))
+
+## A works hall: tall steel windows, gates, pipes, a saw-tooth roof, sometimes a stack.
+func _works(q: Vector4, b: Vector4) -> void:
+	var tint: Color = mul(r.pick([BRICK[3], BRICK[1], BRICK[0], Color(.42, .42, .40)]), .75 + r.next() * .3); var H := 6.0 + r.next() * 3.5; var wall := brick if r.next() < .75 else concrete; const E := .01; var s := -1; var iron := Color(.10, .11, .11)
+	for fw: Array in sides(q):
+		s += 1; var f: Geo.Frame = fw[0]; var w: float = fw[1]; var street: bool = [absf(q.w - b.w) < E, absf(q.y - b.y) < E, absf(q.z - b.z) < E, absf(q.x - b.x) < E][s]
+		f.face(wall, 0, w, 0, H, 0, mul(tint, .5), tint); f.face(shadow, 0, w, 0, H, -.4, Color.BLACK); f.box(detail, 0, w, H - .25, H, 0, .2, mul(tint, .5))
+		if not street: continue
+		var n := maxi(1, int(w / 4.6)); var bw := w / n; var gate := int(r.next() * n)
+		for k in n:
+			var a := k * bw; f.box(wall, a - .2, a + .2, 0, H - .25, 0, .22, mul(tint, .85))
+			if k == gate:
+				var c: Color = r.pick([Color(.20, .26, .27), Color(.34, .17, .08), Color(.30, .28, .12)]); f.box(detail, a + .5, a + bw - .5, 0, 3.6, 0, .06, c)
+				for m in 12: var u := lerpf(a + .5, a + bw - .6, m / 11.0); f.box(detail, u, u + .06, 0, 3.6, .06, .10, mul(c, .8), false)
+				f.box(detail, a + .3, a + bw - .3, 3.6, 3.8, 0, .7, iron); f.box(sign, a + bw / 2 - .15, a + bw / 2 + .15, 3.95, 4.05, .1, .45, Color(1.1, .75, .4, 0) if r.next() < .6 else Color(.02, .02, .02, 0)); continue
+			var u0 := a + .6; var u1 := a + bw - .6; var y0 := 1.6; var y1 := H - 1.0; var lit := _pane(); var sd := r.next(); f.box(detail, u0 - .1, u1 + .1, y0 - .12, y0, 0, .14, Color(.4, .4, .38)); glass.quad(f.at(u0, y0, .02), f.at(u1, y0, .02), f.at(u1, y1, .02), f.at(u0, y1, .02), f.nz, Vector4(0, 0, 1, 1), Color(sd, lit, 0, 0), Color(sd, lit, 0, 0), Vector2(u1 - u0, y1 - y0))
+			for m in 6: var u := lerpf(u0, u1, m / 5.0); f.box(metal, u - .02, u + .02, y0, y1, .02, .06, Color(iron, 1), false)
+			var y := y0
+			while y < y1:
+				f.box(metal, u0, u1, y - .02, y + .02, .02, .06, Color(iron, 1), false)
+				if r.next() < .25: var m := int(r.next() * 5); f.box(detail, lerpf(u0, u1, m / 5.0), lerpf(u0, u1, (m + 1) / 5.0), y, minf(y + .8, y1), .03, .05, Color(.10, .10, .10) if r.next() < .6 else Color(.42, .31, .19), false)
+				y += .8
+		var py := H - 1.3 - r.next(); f.pipe(detail, Vector3(0, py + .6, .35), Vector3(w, py + .6, .35), .14, Color(.26, .15, .09), 8); f.pipe(detail, Vector3(0, py + .95, .3), Vector3(w, py + .95, .3), .07, Color(.30, .30, .29), 6)
+		if r.next() < .5: _vent(f, w * (.2 + r.next() * .6), 1.9, H)
+	detail.flat(q.x, q.z, q.y, q.w, H, Color(.13, .12, .12)); shadow.flat(q.x, q.z, q.y, q.w, H, Color.BLACK); var nt := maxi(1, int((q.z - q.x) / 5.0)); var tw := (q.z - q.x) / nt
+	for k in nt: # saw teeth
+		var x0 := q.x + k * tw; var x1 := x0 + tw; _face(detail, Vector3(x0, H, q.y), Vector3(x0, H, q.w), Vector3(x1 - .3, H + 1.9, q.w), Vector3(x1 - .3, H + 1.9, q.y), Vector3(-1.9, tw, 0).normalized(), Color(.17, .13, .11)); _face(glass, Vector3(x1 - .3, H, q.y), Vector3(x1 - .3, H, q.w), Vector3(x1 - .3, H + 1.9, q.w), Vector3(x1 - .3, H + 1.9, q.y), Vector3.RIGHT, Color(r.next(), _pane(), .3, 0))
+		for z: float in [q.y, q.w]: _face(wall, Vector3(x0, H, z), Vector3(x1 - .3, H, z), Vector3(x1 - .3, H + 1.9, z), Vector3(x1 - .3, H + 1.9, z), Vector3(0, 0, signf(z - (q.y + q.w) / 2)), mul(tint, .7))
+	if r.next() < .35:
+		var o := Geo.Frame.new((q.x + q.z) / 2, (q.y + q.w) / 2, 1, 0, 0, 1); var top := H + 12 + r.next() * 8; var y := H - .2; var k := 0
+		while y < top: var y2 := minf(top, y + 2.2); o.pipe(brick, Vector3(0, y, 0), Vector3(0, y2, 0), lerpf(1.25, .75, (y - H) / (top - H)), Color(.62, .6, .56) if k >= 4 and k % 2 == 0 else Color(.44, .24, .18), 12); y = y2; k += 1
+		_emit(Vector3(o.o.x, top, o.o.z), Vector3.UP, 1, r.next())
+
+## A house or a small shed behind a fence.
+func _yard(q: Vector4, b: Vector4) -> void:
+	const E := .01; var works := style == Town.WORKS; var s := -1; earth.flat(q.x, q.z, q.y, q.w, Town.CURB + .01, Color(.075, .07, .045) if not works else Color(.12, .11, .10)); var fc: Color = Color(.40, .40, .38) if works else r.pick([Color(.30, .21, .13), Color(.40, .38, .33), Color(.16, .22, .17), Color(.24, .17, .12)]); var hh := 2.3 if works else 1.5
+	for fw: Array in sides(q):
+		s += 1; var f: Geo.Frame = fw[0]; var w: float = fw[1]
+		if not [absf(q.w - b.w) < E, absf(q.y - b.y) < E, absf(q.z - b.z) < E, absf(q.x - b.x) < E][s]: continue
+		if works:
+			var n := maxi(1, int(w / 2.6))
+			for k in n: # concrete slabs, wire on top
+				var u0 := w * k / n; var u1 := w * (k + 1) / n; var tl := (r.next() - .5) * .08; f.box(concrete, u0 + .02, u1 - .02, 0, hh + tl, -.14, -.02, mul(fc, .8 + r.next() * .3)); f.box(concrete, u0 - .1, u0 + .1, 0, hh + .15, -.2, .03, mul(fc, .8))
+				for m in 2: f.box(concrete, u0 + .3, u1 - .3, .35 + m * .95, 1.1 + m * .95, -.02, .01, mul(fc, .95), false)
+			for m in 3: f.pipe(metal, Vector3(0, hh + .2 + m * .14, .05), Vector3(w, hh + .2 + m * .14, .05), .012, Color(.25, .2, .17, 0), 3)
+		else:
+			var gate := w * (.2 + r.next() * .5); var u := .05
+			while u < w - .15:
+				var gap := u > gate and u < gate + 1.2
+				if not gap and r.next() > .05: var y := hh + sin(u * .9) * .04 + (r.next() - .5) * .06; f.box(detail, u, u + .16, .1, y, -.10, -.07, mul(fc, .7 + r.next() * .45), false)
+				u += .20
+			for y: float in [.4, 1.15]: f.box(detail, 0, gate, y, y + .08, -.16, -.10, mul(fc, .7), false); f.box(detail, gate + 1.2, w, y, y + .08, -.16, -.10, mul(fc, .7), false)
+	var c := Vector4(q.x + 2.4, q.y + 2.4, q.z - 2.4, q.w - 2.4)
+	if c.z - c.x < 4 or c.w - c.y < 4: return
+	if works:
+		if r.next() < .5: # tanks
+			var f := Geo.Frame.new((q.x + q.z) / 2, (q.y + q.w) / 2, 1, 0, 0, 1); var R := minf(c.z - c.x, c.w - c.y) * .42; var th := 6 + r.next() * 3; f.pipe(detail, Vector3(0, 0, 0), Vector3(0, th, 0), R, Color(.42, .42, .40), 20); f.pipe(detail, Vector3(0, th, 0), Vector3(0, th + .1, 0), R + .1, Color(.25, .14, .08), 20); detail.flat(f.o.x - R * .7, f.o.x + R * .7, f.o.z - R * .7, f.o.z + R * .7, th + .02, Color(.2, .2, .2)); shadow.flat(f.o.x - R * .7, f.o.x + R * .7, f.o.z - R * .7, f.o.z + R * .7, th, Color.BLACK)
+			for k in 14: f.box(metal, -.2, .2, .4 + k * .45, .44 + k * .45, R, R + .05, Color(.3, .3, .3, 0), false)
+		else: Lots._hut(self, (c.x + c.z) / 2, (c.y + c.w) / 2, c.z - c.x, minf(6, c.w - c.y), 0, 3.4, Color(.30, .28, .25), true)
+		return
+	var kind := r.next(); var wall := plaster if kind < .5 else brick; var tint: Color = mul(r.pick(PLASTER if kind < .5 else BRICK), .8 + r.next() * .35); var floors := 1 if r.next() < .6 else 0; var h := 3.2 + floors * 2.8; var trim := Color(.55, .53, .48); var keep := style
+	if c.z - c.x > 11: c.z = c.x + 9 + r.next() * 2
+	if c.w - c.y > 11: c.y = c.w - 9 - r.next() * 2
+	for fw: Array in sides(c):
+		var f: Geo.Frame = fw[0]; var w: float = fw[1]; f.face(shadow, 0, w, 0, h, -.3, Color.BLACK); var n := maxi(1, int(w / 2.9)); var bw := w / n; var door := int(r.next() * n) if r.next() < .6 else -1
+		for l in floors + 1:
+			var y := l * 2.8 + (.4 if l == 0 else .4); var y0 := y + .8; var y1 := y0 + 1.35; var hi := h if l == floors else y + 2.8; var lo := 0.0 if l == 0 else y; f.face(wall, 0, w, lo, y0, 0, _tint(tint, lo, h), _tint(tint, y0, h)); f.face(wall, 0, w, y1, hi, 0, _tint(tint, y1, h), _tint(tint, hi, h))
+			for k in n: var m := (k + .5) * bw; f.face(wall, k * bw, m - .6, y0, y1, 0, tint); f.face(wall, m + .6, (k + 1) * bw, y0, y1, 0, tint); _window(wall, f, m - .6, m + .6, y0, y1, tint, h, trim, .2, _pane()); if k == door and l == 0: f.box(detail, m - .5, m + .5, .3, 2.4, 0, .06, Color(.2, .1, .06)); f.box(detail, m - .9, m + .9, 0, .3, 0, 1.0, Color(.36, .35, .33)); f.box(detail, m - 1.0, m + 1.0, 2.6, 2.72, 0, 1.1, Color(.2, .12, .1)); f.box(sign, m - .1, m + .1, 2.48, 2.56, .3, .45, Color(1.2, .7, .3, 0) if r.next() < .6 else Color(.02, .02, .02, 0))
+	Lots._roof(self, (c.x + c.z) / 2, (c.y + c.w) / 2, c.z - c.x, c.w - c.y, h, 2.0 + r.next(), r.pick([Color(.22, .09, .06), Color(.12, .12, .13), Color(.18, .14, .10)]), wall, tint); style = keep
+	var ch := Geo.Frame.new(lerpf(c.x + 1, c.z - 1, r.next()), (c.y + c.w) / 2, 1, 0, 0, 1); ch.box(brick, -.35, .35, h, h + 4.0, -.35, .35, Color(.4, .26, .2)); Lots.tree(self, c.z + 1.1 if c.z + 1.6 < q.z else q.x + 1.2, q.y + 1.3, r.next())
 
 ## Any quad: a and b along its foot, then the two above. Turned to face its normal.
 static func _face(g: Geo, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color, top: Variant = null) -> void:

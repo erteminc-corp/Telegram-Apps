@@ -174,7 +174,7 @@ func _settings() -> void:
 		0:
 			var langs := []; for i in 4: langs.append([I18n.LANGS[i], I18n.NAMES[i]])
 			if Conf.v.lang == "": Conf.v.lang = I18n.LANGS[I18n.at]
-			_row(box, "lang", langs); _row(box, "diff", [["easy", t.call("easy")], ["normal", t.call("normal")], ["hard", t.call("hard")]], "diff_n"); _row(box, "weather", [["auto", t.call("w_auto")], ["dry", t.call("w_dry")], ["storm", t.call("w_storm")]]); _row(box, "cam", [["near", t.call("near")], ["mid", t.call("mid")], ["far", t.call("far_c")], ["hood", t.call("hood")]]); _range(box, "fov", 40, 80, 2, "°"); _range(box, "shake", 0, 150, 10, "%"); _row(box, "unit", [["km", t.call("kmh")], ["mi", t.call("mph")]]); _row(box, "blood", yn); _row(box, "hud", yn); var r := _row(box, "fps", yn); r.name_ = t.call("show_fps"); r.show_value()
+			_row(box, "lang", langs); _row(box, "diff", [["easy", t.call("easy")], ["normal", t.call("normal")], ["hard", t.call("hard")]], "diff_n"); _row(box, "weather", [["auto", t.call("w_auto")], ["dry", t.call("w_dry")], ["storm", t.call("w_storm")]]); _row(box, "cam", [["near", t.call("near")], ["mid", t.call("mid")], ["far", t.call("far_c")], ["hood", t.call("hood")], ["cabin", t.call("cabin")]]); _range(box, "fov", 40, 80, 2, "°"); _range(box, "shake", 0, 150, 10, "%"); _row(box, "unit", [["km", t.call("kmh")], ["mi", t.call("mph")]]); _row(box, "blood", yn); _row(box, "hud", yn); var r := _row(box, "fps", yn); r.name_ = t.call("show_fps"); r.show_value()
 		1:
 			_row(box, "window", [["window", t.call("w_window")], ["borderless", t.call("w_border")], ["exclusive", t.call("w_full")]])
 			if Conf.v.window == "window":

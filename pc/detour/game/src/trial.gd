@@ -71,6 +71,15 @@ func _look(g: Node, dir: String, names: PackedStringArray) -> void:
 			"jump":
 				for i in range(0, 60): if t.ramp(i, 0) != Vector4.ZERO: var r := t.ramp(i, 0); x = r.x - r.z * 14; z = r.y - r.w * 14; yaw = atan2(r.z, r.w); wait = 118; break
 		g.car.reset(x, z); g.car.yaw = yaw; g._wait = 1; await _settle(g); g.crowd.populate(g.car, 14, 60); g._intro = 0; g.auto = [0.0, gas, 0.0]
+		if n == "lot": # lot/<car>/<kind>/<district>: the nearest such block, seen from the street
+			var best := Vector2i.ZERO; var far := 1e9
+			for i in range(-30, 30): for j in range(-30, 30): var p := t.plan(i, j); var l := absf(i) + absf(j); if p.kind == int(q[2]) and p.style == int(q[3]) and l < far and l > 2: far = l; best = Vector2i(i, j)
+			var b := t.block(best.x, best.y); x = b.x - 3.5; z = t.z_street(best.y); yaw = PI / 2; g._spy = [Vector3(b.x - 4.5, 4.6, b.y - 5.5), Vector3((b.x + b.z) / 2 + 2, 2.4, (b.y + b.w) / 2 - 4)]; gas = 0
+			for it: Array in t.plan(best.x, best.y).items: if it[0] in [&"police", &"canopy"]: var fr := Lots.at(it[1], it[2], it[3]); var far_: float = it[5] / 2 + 13 if it[0] == &"police" else 11.0; g._spy = [fr.at(-6, 2.6, far_), fr.at(0, 4.5 if it[0] == &"police" else 2.6, 0)]
+			g.car.reset(x, z); g.car.yaw = yaw; g._wait = 1; await _settle(g); g._intro = 0; g.auto = [0.0, 0.0, 0.0]; await _frames(g, 40, 4); print(full, best); await _save(g, dir, full.replace("/", "_")); g._spy = null; continue
+		Conf.v.cam = "cabin" if n == "cab" else "mid"
+		if n == "cab": # cab/<car>/<turn of the head, percent of a radian>/<down>/<wheel, percent>
+			var a: Array = Array(q.slice(2)).map(func(w: String) -> float: return float(w) / 100); g._look = Vector2(a[0] if a.size() > 0 else 0.0, a[1] if a.size() > 1 else 0.0); g.auto = [a[2] if a.size() > 2 else 0.0, .5, 0.0]; g._stay = true; await _frames(g, 50, 4); print(full); await _save(g, dir, full.replace("/", "_")); g._stay = false; continue
 		if q.size() > 2 and q[2].is_valid_int(): wait = int(q[2])
 		elif q.size() > 2: g.events.reset(); g.events.begin(q[2])
 		if n == "kit" and not g.props.kits.is_empty():

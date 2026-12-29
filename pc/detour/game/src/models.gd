@@ -25,11 +25,13 @@ static func car(file := "car") -> Dictionary:
 	var meta: Dictionary = json("res://models/%s.json" % file); var d := FileAccess.get_file_as_bytes("res://models/%s.bin" % file); var names: Array = meta.materials
 	var solid := func(s: String) -> bool: return s != "glass"
 	var clear := func(s: String) -> bool: return s == "glass"
-	var st: Array = meta.steer; var out := {}
+	var out := {}
 	for k: String in meta.parts: meta.parts[k].unit = meta.get("unit", 12000)
-	var body := ArrayMesh.new(); body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.body, names, solid)); body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.steer, names, solid, Transform3D(Basis(Vector3.RIGHT, -.45), Vector3(st[0], st[1], st[2]))))
+	var body := ArrayMesh.new(); body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.body, names, solid))
 	var glass := ArrayMesh.new(); glass.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.body, names, clear))
 	var wheel := ArrayMesh.new(); wheel.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.wheel, names, solid))
+	for k: String in ["cabin", "steer", "needle", "wiper", "hand"]: var m := ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts[k], names, solid)); out[k] = m
+	if meta.has("alone"): var m := ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.cabin, names, clear)); out.pane = m
 	out.body = body; out.glass = glass; out.wheel = wheel; out.meta = meta; return out
 
 static func _person(d: PackedByteArray, m: Dictionary, mat: Material) -> ArrayMesh:

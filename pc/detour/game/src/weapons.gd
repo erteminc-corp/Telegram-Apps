@@ -128,7 +128,7 @@ func _fire(d: float) -> void:
 	ammo -= 1; _cool = 1.0 / float(Save.RATE[Save.gun("gun", "rate")]); _kick = 1; _fl = .035; _blaze.rotation.z = randf() * TAU; _flash.light_energy = 5 + randf() * 3; var a := _aim; var m := _pitch.global_transform * Vector3(0, .04, 1.15); var spread := .012 * d; var hit := randf() < .95 - d * .012
 	var t := Vector3(a.x, a.y + (1.1 if not a.crawl else .3) * a.scale, a.z) + Vector3(randf() - .5, randf() - .5, randf() - .5) * (spread if hit else 1.6); var dir := (t - m).normalized()
 	if _lines.size() < 24: _lines.append([m, dir, 1.0, m.distance_to(t) if hit else 34.0])
-	sound.here("mgun", .42, .94 + randf() * .12)
+	sound.gun()
 	if randf() < .4: fx.add(m, dir * 1.5 + Vector3(0, .5, 0), .5, .08, .4, .18)
 	if hit:
 		var p: float = Save.POWER[Save.gun("gun", "power")]

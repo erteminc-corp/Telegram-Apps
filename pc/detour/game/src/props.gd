@@ -10,7 +10,7 @@ signal wreck_hit(speed: float, w: Wreck, x: float, z: float)
 class Body:
 	var type: StringName; var pos: Vector3; var q: Quaternion; var v := Vector3.ZERO; var w := Vector3.ZERO; var awake := false; var block: Block; var col: Color; var cd := 0.0
 class Wreck:
-	var x: float; var z: float; var yaw: float; var vx := 0.0; var vz := 0.0; var w := 0.0; var block: Block; var col: Color; var cd := 0.0; var alarm := 0.0; var armed := false
+	var x: float; var z: float; var yaw: float; var vx := 0.0; var vz := 0.0; var w := 0.0; var block: Block; var col: Color; var cd := 0.0; var alarm := 0.0; var armed := false; var police := false
 class Kitbox:
 	var pos: Vector3; var yaw: float; var block: Block; var key: Vector3i
 class Post:
@@ -63,6 +63,10 @@ func setup(noise: Texture2D) -> void:
 	for i in 20: var a := i * TAU / 20; can.box(.025, .62, .02, Color(.4, .41, .43), A.call(sin(a) * .275, 0, cos(a) * .275, 0, a))
 	_kind(&"can", can, Vector3(.3, .42, .3), 9, 120, .32, .7)
 	_kind(&"bag", Kit.new().blob(.3, Color(.035, .035, .04), .85).cyl(.09, .03, .14, Color(.03, .03, .035), A.call(.02, .3, .02, .2), 8), Vector3(.27, .22, .27), 4, 220, .22)
+	var bn := Kit.new(); var wd := Color(.30, .20, .12)
+	for q in 3: bn.box(1.7, .035, .11, wd, A.call(0, .02, -.14 + q * .13)); bn.box(1.7, .11, .035, wd, A.call(0, .18 + q * .14, -.24 - q * .03, .18))
+	for e: float in [-.7, .7]: bn.box(.05, .42, .42, dk, A.call(e, -.2, -.02)); bn.box(.05, .5, .05, dk, A.call(e, .25, -.27, .18))
+	_kind(&"bench", bn, Vector3(.86, .42, .28), 16, 60, .7); _kind(&"stone", Kit.new().box(.62, .8, .14, Color(.34, .34, .33), A.call(0, -.1, 0)).cyl(.31, .31, .14, Color(.34, .34, .33), A.call(0, .3, 0, PI / 2), 18).box(.8, .12, .3, Color(.28, .28, .27), A.call(0, -.5, 0)).box(.06, .34, .16, Color(.2, .2, .2), A.call(0, .22, 0)).box(.22, .06, .16, Color(.2, .2, .2), A.call(0, .27, 0)), Vector3(.35, .56, .12), 22, 90, .85)
 	_kind(&"box", Kit.new().box(.46, .34, .36, Color(.42, .3, .18), A.call(0, 0, 0)).box(.47, .02, .07, Color(.6, .5, .34), A.call(0, .165, 0)).box(.2, .01, .38, Color(.38, .27, .16), A.call(.3, .2, 0, 0, 0, .5)).box(.2, .01, .38, Color(.38, .27, .16), A.call(-.3, .2, 0, 0, 0, -.6)), Vector3(.23, .17, .18), 1.5, 240, .9)
 	_kind(&"cone", Kit.new().cyl(.03, .15, .5, Color(.8, .2, .04), A.call(0, .04, 0), 18).cyl(.083, .113, .12, Color(.85, .85, .82), A.call(0, .09, 0), 18, false).box(.38, .04, .38, Color(.6, .14, .03), A.call(0, -.23, 0)), Vector3(.19, .25, .19), 2, 80, .55)
 	_kind(&"bottle", Kit.new().cyl(.04, .04, .18, Color(.05, .13, .06), A.call(0, 0, 0), 10).cyl(.014, .036, .1, Color(.05, .13, .06), A.call(0, .13, 0), 10), Vector3(.04, .11, .04), .5, 170, .08)
@@ -103,6 +107,10 @@ func _saloon() -> void:
 		for z: float in [.4, -.85]: t.box(.03, .03, .16, bl, A.call(x * .875, .8, z - .25))
 		for z: float in [.92, -.26]: t.box(.006, .55, .008, bl, A.call(x * .872, .62, z))
 		for z: float in [1.35, -1.33]: t.cyl(.325, .325, .2, Color(.025, .025, .027), A.call(x * .76, .325, z, 0, 0, PI / 2), 26).cyl(.2, .2, .205, Color(.35, .36, .37), A.call(x * .762, .325, z, 0, 0, PI / 2), 10).cyl(.06, .06, .215, bl, A.call(x * .762, .325, z, 0, 0, PI / 2), 8)
+	var lb := Kit.new().box(1.1, .06, .26, bl, A.call(0, 1.49, -.3)).box(.40, .12, .24, Color(.02, .06, .35), A.call(-.33, 1.57, -.3)).box(.40, .12, .24, Color(.35, .02, .02), A.call(.33, 1.57, -.3)).box(.22, .11, .22, Color(.6, .6, .6), A.call(0, 1.565, -.3))
+	for x: float in [-1.0, 1.0]: lb.box(.012, .20, 3.6, Color(.02, .05, .22), A.call(x * .878, .62, 0))
+	_bar = _multi(lb.mesh(_mat(.2)), 24, false, false)
+	for q in 2: for e in 2: var l := OmniLight3D.new(); l.light_color = [Color(.10, .22, 1), Color(1, .08, .05)][e]; l.omni_range = 15; l.light_volumetric_fog_energy = 5; l.light_specular = .4; l.visible = false; add_child(l); _flash.append(l)
 	_shell = _multi(b.mesh(_mat(.28, .15)), 70); _trim = _multi(t.mesh(_mat(.18)), 70, false)
 
 func clear() -> void:
@@ -124,15 +132,16 @@ func sync(blocks: Dictionary, cx: float, cz: float) -> void:
 			b.col = BIN[int(s.seed01 * 4.99)] * 1.9 if s.type == &"bin" else Color(g, g, g); bodies.append(b); count[s.type] = count.get(s.type, 0) + 1
 		for s in c.cars:
 			if Vector2(s.x - cx, s.z - cz).length() < 9 or wrecks.size() >= 70: continue
-			var w := Wreck.new(); w.x = s.x; w.z = s.z; w.yaw = s.yaw; w.block = c; w.col = PAINT[int(s.seed01 * 6.99)]; w.armed = fposmod(s.seed01 * 13, 1) < .3; wrecks.append(w)
+			var w := Wreck.new(); w.x = s.x; w.z = s.z; w.yaw = s.yaw; w.block = c; w.col = PAINT[int(s.seed01 * 6.99)]; w.police = s.type == &"police" or fposmod(s.seed01 * 31, 1) < .10; if w.police: w.col = Color(.62, .63, .64)
+			w.armed = fposmod(s.seed01 * 13, 1) < .3; wrecks.append(w)
 		for n in c.kits.size():
 			var key := Vector3i(c.i, c.j, n); var sp := c.kits[n]
 			if _taken.get(key, -999.0) > _t - 240: continue
 			var q := Vector2(sp.x, sp.z) if sp.y != 0 else town.collide(Vector2(sp.x, sp.z), .5)
 			if sp.y == 0 and not town.open(q.x, q.y): continue
 			var k := Kitbox.new(); k.pos = Vector3(q.x, town.ground(q.x, q.y, sp.y), q.y); k.yaw = sp.yaw; k.block = c; k.key = key; kits.append(k)
-	_known = live; posts.clear(); _glows.clear()
-	for c: Block in live: _glows.append_array(c.glows)
+	_known = live; posts.clear(); _glows.clear(); _beacons.clear(); _fires.clear()
+	for c: Block in live: _glows.append_array(c.glows); _beacons.append_array(c.beacons); _fires.append_array(c.fires)
 	for c: Block in live:
 		for l in c.lamps:
 			if posts.size() >= POSTS: break
@@ -185,7 +194,7 @@ func tick(dt: float, car: Car, wind: Vector2) -> void:
 			for b: float in [1.35, -1.35]: var p := Vector2(w.x + sin(w.yaw) * b, w.z + cos(w.yaw) * b); var q := town.collide(p, .86); w.x += q.x - p.x; w.z += q.y - p.y
 		if not _seen(w.x, w.z, 6): continue
 		var c := cos(w.yaw) * .76; var s := sin(w.yaw) * .76; var g0 := town.ground(w.x + c, w.z - s); var g1 := town.ground(w.x - c, w.z + s); var t := Transform3D(Basis.from_euler(Vector3(0, w.yaw, (g0 - g1) / 1.52)), Vector3(w.x, (g0 + g1) / 2, w.z)); _shell.set_instance_transform(wn, t); _trim.set_instance_transform(wn, t); _shell.set_instance_color(wn, w.col); wn += 1
-	_shell.visible_instance_count = wn; _trim.visible_instance_count = wn
+	_bars(car); _shell.visible_instance_count = wn; _trim.visible_instance_count = wn
 	var ln := 0; var near := []
 	for s in posts:
 		var p := s.l.pos; var dx := p.x - car.x; var dz := p.z - car.z
@@ -201,7 +210,31 @@ func tick(dt: float, car: Car, wind: Vector2) -> void:
 		var t := Transform3D(b, p + Vector3(0, .05, 0)); var k := power(s); _pole.set_instance_transform(ln, t); _bulb.set_instance_transform(ln, t); _bulb.set_instance_color(ln, Color(k, k, k)); ln += 1
 		if s.on > 0 and not s.down: var h := p + s.l.dir * 1.15; near.append([Vector2(h.x - cam.x - cam_dir.x * 14, h.z - cam.z - cam_dir.y * 14).length(), h + Vector3(0, 5.22, 0), k])
 	for g in _glows: near.append([Vector2(g.x - cam.x - cam_dir.x * 14, g.z - cam.z - cam_dir.y * 14).length() * .8, g, .62 * (1 - dark)])
-	_pole.visible_instance_count = ln; _bulb.visible_instance_count = ln; near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0]); _lamps(near); _leaves(dt, car, wind, sp, fx, fz)
+	_pole.visible_instance_count = ln; _bulb.visible_instance_count = ln; near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0]); _lamps(near); _barrels(dt, car); _leaves(dt, car, wind, sp, fx, fz)
+
+var _bar: MultiMesh; var _flash: Array[OmniLight3D] = []; var fx: Fx; var _beacons: Array[Vector3] = []; var _fires: Array[Vector3] = []; var _fire_lights: Array[OmniLight3D] = []
+## Light bars of police cars. The two nearest still flash; so do the lamps at the station.
+func _bars(car: Car) -> void:
+	var n := 0; var near := []
+	for w in wrecks:
+		if not w.police or n >= 24: continue
+		_bar.set_instance_transform(n, Transform3D(Basis(Vector3.UP, w.yaw), Vector3(w.x, town.ground(w.x, w.z), w.z))); n += 1; var d := Vector2(w.x - car.x, w.z - car.z).length(); if d < 60 and w.col.r > .3: near.append([d, Vector3(w.x, 1.75 + town.ground(w.x, w.z), w.z), w.yaw])
+	_bar.visible_instance_count = n
+	for p in _beacons: var d := Vector2(p.x - car.x, p.z - car.z).length(); if d < 60: near.append([d, p, 0.0])
+	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for m in 4:
+		var q := m >> 1; var e := m % 2; var l := _flash[m]; l.visible = q < near.size()
+		if l.visible: var t := fposmod(_t * 1.7 + q * .37 + e * .5, 1.0); l.position = near[q][1] + Basis(Vector3.UP, near[q][2]) * Vector3(e * .8 - .4, .1, 0); l.light_energy = (5.0 if t < .10 or (t > .18 and t < .28) else 0.0) * clampf((60 - float(near[q][0])) / 15, 0, 1)
+
+## Barrels that burn by the kerb.
+func _barrels(dt: float, car: Car) -> void:
+	var near := []
+	for p in _fires: var d := Vector2(p.x - car.x, p.z - car.z).length(); if d < 48: near.append([d, p])
+	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	while _fire_lights.size() < 3: var l := OmniLight3D.new(); l.light_color = Color(1, .45, .14); l.omni_range = 9; l.light_volumetric_fog_energy = 2; l.light_specular = .2; l.shadow_enabled = false; add_child(l); _fire_lights.append(l)
+	for i in 3:
+		var l := _fire_lights[i]; l.visible = i < near.size()
+		if l.visible: var p: Vector3 = near[i][1]; l.position = p + Vector3(sin(_t * 9 + i) * .05, .5, cos(_t * 11) * .05); l.light_energy = (2.4 + sin(_t * 17 + i * 3) * .4 + sin(_t * 29 + i) * .4) * clampf((48 - float(near[i][0])) / 12, 0, 1); if randf() < dt * 13: fx.fire(p, 0, 0, .26, .16)
 
 var lamp_count := 8
 func _lamps(near: Array) -> void:

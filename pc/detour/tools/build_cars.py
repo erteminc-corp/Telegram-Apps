@@ -1,15 +1,19 @@
 """Models the two cars that can be bought (original designs): a small saloon and an eight-wheeled
 armoured carrier. Same materials and file format as the off-roader from games/first-night/tools/build_car.py.
 usage: python build_cars.py <saloon|apc> <out dir> [preview prefix]"""
-import sys, json, math
+import sys, os, json, math
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import interior
 import numpy as np, bpy, bmesh
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 KIND, OUT = sys.argv[1:3]
 bpy.ops.wm.read_factory_settings(use_empty=True)
-M = ['paint', 'trim', 'steel', 'chrome', 'glass', 'lamp', 'tail', 'amber', 'tire', 'fabric', 'canvas', 'red', 'led', 'plate', 'dark']
+M = ['paint', 'trim', 'steel', 'chrome', 'glass', 'lamp', 'tail', 'amber', 'tire', 'fabric', 'canvas', 'red', 'led', 'plate', 'dark'] + interior.EXTRA
 mats = [bpy.data.materials.new(n) for n in M]
-groups = {'body': [], 'wheel': [], 'steer': []}; cur = 'body'
+groups = {'body': [], 'wheel': [], 'steer': [], **{k: [] for k in interior.PARTS}}; cur = 'body'
+def set_cur(k):
+    global cur; cur = k
+def get_cur(): return cur
 def add(bm, mat, bevel=0, seg=2, ang=30, mirror=False, smooth=True, at=None):
     me = bpy.data.meshes.new('m')
     if at is not None: bm.transform(at)
@@ -139,13 +143,7 @@ def saloon():
         for i in range(16): bm.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
     ob = add(bm, 'paint'); md = ob.modifiers.new('s', 'SOLIDIFY'); md.thickness = .035; md.offset = -1; md = ob.modifiers.new('b', 'BEVEL'); md.width = .010; md.segments = 2; md.angle_limit = .6
     tube([(XT + .008, YT - .02, ZR), (XT + .008, RT + .02, ZR)], .009, 'chrome', 6, True)
-    # inside
-    box((0, .4, .45), (1.4, 2.2, .05), 'fabric', .01); box((0, -.60, .82), (1.36, .3, .2), 'dark', .05, seg=3); box((.33, -.5, .93), (.32, .16, .06), 'dark', .02)
-    for x in (-.33, .33): box((x, .0, .60), (.46, .46, .15), 'fabric', .05, seg=3); box((x, .26, .88), (.44, .13, .52), 'fabric', .05, (-.2, 0, 0), seg=3); box((x, .32, 1.17), (.22, .08, .14), 'fabric', .03, (-.12, 0, 0), seg=3)
-    box((0, .80, .60), (1.24, .42, .15), 'fabric', .05); box((0, 1.05, .86), (1.24, .12, .46), 'fabric', .05, (-.2, 0, 0)); cur = 'steer'
-    tube([(.18 * math.cos(a), .18 * math.sin(a), 0) for a in np.linspace(0, 2 * math.pi, 20, endpoint=False)], .013, 'dark', 8, closed=True, rnd=.01)
-    for a in (0, math.pi): box((.09 * math.cos(a), 0, 0), (.18, .03, .012), 'chrome', .004)
-    cyl((0, 0, -.02), (0, 0, .02), .045, 'dark', 14); cur = 'body'; cyl((.33, -.32, .90), (.33, -.55, .82), .02, 'dark', 8)
+    CAB = interior.cabin('saloon')
     # nose
     box((0, -2.055, .645), (1.42, .03, .20), 'dark', .008); tube([(-.72, -2.07, .545), (.72, -2.07, .545), (.72, -2.07, .745), (-.72, -2.07, .745)], .012, 'chrome', 8, False, True, .03)
     for i in range(9): box((0, -2.072, .565 + i * .02), (.80, .02, .007), 'chrome', .002)
@@ -159,7 +157,6 @@ def saloon():
     # bonnet: scoop, seams, washers
     box((0, -1.32, .868), (.46, .52, .05), 'trim', .02, (.05, 0, 0), taper=.8, seg=3); box((0, -1.575, .872), (.36, .02, .03), 'dark', .004)
     for i in range(20): y0, y1 = -1.93 + i * .056, -1.93 + (i + 1) * .056; zf = lambda y: float(np.interp(y, [-1.98, -1.4, -.8], [.775, .825, .865])) + .02 * (1 - (.6 / .8)**4) + .003; quad([(.60, y0, zf(y0)), (.606, y0, zf(y0)), (.606, y1, zf(y1)), (.60, y1, zf(y1))], 'dark', True)
-    for x in (-.32, .26): tube([(x, YB - .04, Z0 + .03), (x + .18, YB - .01, Z0 + .07), (x + .34, YB, Z0 + .055)], .006, 'dark', 6); box((x + .2, YB - .01, Z0 + .065), (.44, .010, .014), 'dark', .003, (0, .08, 0))
     # tail
     for x, m, w in ((.58, 'tail', .16), (.435, 'amber', .11), (.33, 'lamp', .08)): box((x, 2.045, .655), (w, .03, .15), m, .012, mirror=True)
     box((.49, 2.035, .655), (.44, .02, .18), 'chrome', .01, mirror=True); box((0, 2.13, .43), (1.62, .10, .10), 'chrome', .03, seg=3); box((.80, 2.03, .43), (.06, .24, .10), 'chrome', .025, (0, 0, .12), True); box((0, 2.05, .655), (.46, .012, .11), 'plate', .004); box((0, 1.985, .875), (1.3, .16, .02), 'trim', .008, (-.2, 0, 0))
@@ -181,7 +178,7 @@ def saloon():
     for i in range(12): a = i * math.pi / 6; box((T / 2 - .036, .146 * math.cos(a), .146 * math.sin(a)), (.012, .034, .020), 'dark', .004, (a, 0, 0))
     for i in range(4): a = i * math.pi / 2 + .4; cyl((T / 2 - .02, .088 * math.cos(a), .088 * math.sin(a)), (T / 2 - .004, .088 * math.cos(a), .088 * math.sin(a)), .010, 'steel', 6)
     lathe([(0, -.02), (.12, -.02), (.12, 0), (0, 0)], (-.02, 0, 0), (1, 0, 0), 'steel', 24)
-    return dict(axles=[FA, RA], wheelRadius=WR, track=.70, steer=[.33, .92, .32], lamps=[.56, .645, 2.10], tail=[.5, .655, 2.1], roof=[0, 1.44, -.18], bumper=[.42, 2.16], half=[.86, 2.12], pipe=[-.46, .22, 2.16], steers=1), (0, 2.6)
+    return dict(axles=[FA, RA], wheelRadius=WR, track=.70, **CAB, lamps=[.56, .645, 2.10], tail=[.5, .655, 2.1], roof=[0, 1.44, -.18], bumper=[.42, 2.16], half=[.86, 2.12], pipe=[-.46, .22, 2.16], steers=1), (0, 2.6)
 
 def apc():
     global cur
@@ -242,9 +239,10 @@ def apc():
     lathe([(.25, -T / 2 + .02), (.255, 0), (.262, T / 2 - .012), (.25, T / 2 - .006), (.235, T / 2 - .05), (.17, T / 2 - .10), (.12, T / 2 - .06), (.11, T / 2 - .01), (.08, T / 2 + .02), (0, T / 2 + .025)], (0, 0, 0), (1, 0, 0), 'paint', 36)
     for i in range(10): a = i * math.pi / 5; cyl((T / 2 - .075, .15 * math.cos(a), .15 * math.sin(a)), (T / 2 - .045, .15 * math.cos(a), .15 * math.sin(a)), .013, 'steel', 6)
     for i in range(12): a = i * math.pi / 6; cyl((T / 2 - .012, .225 * math.cos(a), .225 * math.sin(a)), (T / 2 + .004, .225 * math.cos(a), .225 * math.sin(a)), .009, 'steel', 6)
-    lathe([(0, -.05), (.20, -.05), (.20, -.02), (0, -.02)], (-.02, 0, 0), (1, 0, 0), 'dark', 24); cur = 'steer'; cyl((0, 0, -.01), (0, 0, .01), .05, 'dark', 8); cur = 'body'
-    return dict(axles=list(WY), wheelRadius=.46, track=1.0, steer=[.42, 1.3, 1.5], lamps=[.86, 1.17, 2.5], tail=[.7, 1.2, 2.6], roof=[0, 1.755, .28], bumper=[.92, 2.74], half=[1.2, 2.66], pipe=[1.0, 1.44, 2.55], steers=2), (0, 3.4)
+    lathe([(0, -.05), (.20, -.05), (.20, -.02), (0, -.02)], (-.02, 0, 0), (1, 0, 0), 'dark', 24); CAB = interior.turret()
+    return dict(axles=list(WY), wheelRadius=.46, track=1.0, **CAB, lamps=[.86, 1.17, 2.5], tail=[.7, 1.2, 2.6], roof=[0, 1.755, .28], bumper=[.92, 2.74], half=[1.2, 2.66], pipe=[1.0, 1.44, 2.55], steers=2), (0, 3.4)
 
+interior.use(globals())
 INFO, VIEW = {'saloon': saloon, 'apc': apc}[KIND]()
 dg = bpy.context.evaluated_depsgraph_get(); dg.update()
 def collect(name):
@@ -258,13 +256,16 @@ def collect(name):
         ev.to_mesh_clear()
     return np.array(P), np.array(Nn), np.array(Mi)
 raw = {k: collect(k) for k in groups}; UNIT = 9000
-bp = raw['body'][0]; tree = BVHTree.FromPolygons(bp.reshape(-1, 3).tolist(), np.arange(len(bp) * 3).reshape(-1, 3).tolist())
+if KIND == 'saloon': interior.carve(raw, KIND)
+bp = np.concatenate([raw['body'][0], raw['cabin'][0]]) if KIND == 'saloon' else raw['cabin'][0]; bb = raw['body'][0]; tree = BVHTree.FromPolygons(bp.reshape(-1, 3).tolist(), np.arange(len(bp) * 3).reshape(-1, 3).tolist())
 g = np.random.default_rng(0); dirs = g.normal(size=(28, 3)); dirs /= np.linalg.norm(dirs, axis=1, keepdims=True); dirs = [Vector(d) for d in dirs]
 blob = b''; meta = {'materials': M, 'unit': UNIT, 'parts': {}, **INFO}
 for name, (P, N, m) in raw.items():
     o = np.argsort(m, kind='stable'); P, N, m = P[o], N[o], m[o]; v = np.concatenate([P.reshape(-1, 3), N.reshape(-1, 3), np.repeat(m, 3)[:, None]], 1)
     _, ui, inv = np.unique(np.round(v * np.array([5000] * 3 + [60] * 3 + [1])).astype(int), axis=0, return_index=True, return_inverse=True); inv = inv.ravel(); u = v[ui]; ao = np.ones(len(u))
-    if name == 'body':
+    if name == 'body' and KIND == 'apc': tree2 = tree; tree = BVHTree.FromPolygons(bb.reshape(-1, 3).tolist(), np.arange(len(bb) * 3).reshape(-1, 3).tolist())
+    if name == 'cabin' and KIND == 'apc': tree = tree2
+    if name in ('body', 'cabin'):
         for i, q in enumerate(u):
             n = Vector(q[3:6]); p = Vector(q[:3]) + n * .006; h = t = 0
             for d in dirs:
@@ -285,7 +286,7 @@ for name, (P, N, m) in raw.items():
     meta['parts'][name] = dict(nv=len(p), ni=int(idx.size), pos=put(np.round(p * UNIT).astype('<i2')), nor=put(np.concatenate([np.round(n * 127), np.round(ao * 127)[:, None]], 1).astype('i1')), idx=put(idx.astype('<u4')), groups=gr); print(name, len(p), 'verts', len(idx), 'tris', p.min(0).round(2), p.max(0).round(2))
 open(f'{OUT}/{KIND}.bin', 'wb').write(blob); json.dump(meta, open(f'{OUT}/{KIND}.json', 'w'), separators=(',', ':')); print(len(blob), 'bytes')
 if len(sys.argv) > 3:
-    col = dict(paint=(.16, .2, .13), trim=(.02, .02, .022), steel=(.12, .12, .13), chrome=(.7, .7, .72), glass=(.02, .03, .03), lamp=(.9, .9, .85), tail=(.6, .01, .01), amber=(.9, .3, .02), tire=(.015, .015, .015), fabric=(.12, .1, .08), canvas=(.3, .26, .16), red=(.35, .03, .02), led=(.9, .95, 1), plate=(.8, .8, .75), dark=(.012, .012, .014))
+    col = dict(paint=(.16, .2, .13), trim=(.02, .02, .022), steel=(.12, .12, .13), chrome=(.7, .7, .72), glass=(.02, .03, .03), lamp=(.9, .9, .85), tail=(.6, .01, .01), amber=(.9, .3, .02), tire=(.015, .015, .015), fabric=(.12, .1, .08), canvas=(.3, .26, .16), **interior.COLOURS, red=(.35, .03, .02), led=(.9, .95, 1), plate=(.8, .8, .75), dark=(.012, .012, .014))
     for mt in mats:
         mt.use_nodes = True; b = mt.node_tree.nodes['Principled BSDF']; b.inputs['Base Color'].default_value = (*col[mt.name], 1); b.inputs['Roughness'].default_value = dict(paint=.3, chrome=.15, glass=.05, steel=.4).get(mt.name, .6); b.inputs['Metallic'].default_value = dict(chrome=1, steel=.8).get(mt.name, 0)
         if mt.name == 'glass': b.inputs['Alpha'].default_value = .45
@@ -294,9 +295,9 @@ if len(sys.argv) > 3:
         for y in INFO['axles']:
             for s in (1, -1): o2 = ob.copy(); S.collection.objects.link(o2); o2.matrix_world = Matrix.Translation((INFO['track'] * s, y, INFO['wheelRadius'])) @ Matrix.Rotation(0 if s > 0 else math.pi, 4, 'Z')
         ob.hide_render = True
-    for ob in groups['steer']: ob.matrix_world = Matrix.Translation((INFO['steer'][0], -INFO['steer'][2], INFO['steer'][1])) @ Matrix.Rotation(1.1, 4, 'X')
     bm = bmesh.new(); bmesh.ops.create_grid(bm, size=20); me = bpy.data.meshes.new('g'); bm.to_mesh(me); S.collection.objects.link(bpy.data.objects.new('g', me)); w = bpy.data.worlds.new('w'); S.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (.5, .6, .75, 1)
     sun = bpy.data.objects.new('s', bpy.data.lights.new('s', 'SUN')); sun.data.energy = 3; sun.data.angle = .3; sun.rotation_euler = (.8, .2, -.6); S.collection.objects.link(sun); cam = bpy.data.objects.new('c', bpy.data.cameras.new('c')); S.collection.objects.link(cam); S.camera = cam; cam.data.lens = 50
     S.render.engine = 'CYCLES'; S.cycles.samples = 16; S.render.resolution_x = 900; S.render.resolution_y = 560; k = 1.0 if KIND == 'saloon' else 1.3
     for i, l in enumerate(((4.0 * k, -5.0 * k, 2.2 * k), (-3.8 * k, 5.4 * k, 2.5 * k))):
         cam.location = l; cam.rotation_euler = (Vector((0, 0, .75 * k)) - Vector(l)).to_track_quat('-Z', 'Y').to_euler(); S.render.filepath = f'{sys.argv[3]}{i}.png'; bpy.ops.render.render(write_still=True)
+    interior.preview(groups, INFO)

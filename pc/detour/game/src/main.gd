@@ -23,9 +23,10 @@ func _ready() -> void:
 	get_viewport().disable_3d = true; Conf.read(); Save.read(); I18n.use(Conf.v.lang); get_tree().auto_accept_quit = false; process_mode = Node.PROCESS_MODE_ALWAYS; var noise := _tex("noise"); add_child(video); video.setup(noise); add_child(ui); ui.setup(video); video.apply_window(); get_window().size_changed.connect(_scale); _scale(); ui.veil(1, I18n.t("loading")); await get_tree().process_frame; await get_tree().process_frame
 	var mats := {shadow = _mat("shadow"), glass = _mat("glass", {noise_tex = noise}), detail = _mat("detail", {noise_tex = noise}), sign = _mat("sign", {noise_tex = noise, atlas = _tex("signs")}), paint = _mat("paint", {noise_tex = noise}), paving = _mat("ground", {noise_tex = noise, tex_c = _tex("paving_c"), tex_n = _tex("paving_n"), tile = 3.0, puddles = .55, base = Vector3(.62, .62, .62), tinted = true})}
 	mats.metal = mats.detail; mats.road = _mat("ground", {noise_tex = noise, tex_c = _tex("asphalt_c"), tex_n = _tex("asphalt_n"), tile = 2.6, base = Vector3(.50, .50, .51)})
+	mats.earth = _mat("ground", {noise_tex = noise, tex_c = _tex("asphalt_c"), tex_n = _tex("asphalt_n"), tile = 1.7, base = Vector3(2.6, 2.6, 2.6), puddles = .7, tinted = true}); mats.cobble = _mat("ground", {noise_tex = noise, tex_c = _tex("paving_c"), tex_n = _tex("paving_n"), tile = 1.25, puddles = .9, base = Vector3(.40, .39, .38)})
 	for k: String in ["brick", "plaster", "concrete"]: mats[k] = _mat("wall", {noise_tex = noise, tex_c = _tex(k + "_c"), tex_n = _tex(k + "_n")})
 	city.setup(mats); add_child(city); add_child(car)
-	car.setup(noise, _tex("beam")); crowd.setup(Models.people(load("res://shaders/people.gdshader"), noise)); add_child(crowd); props.setup(noise); add_child(props); fx.sky = video.sky_mat; fx.setup(noise, _tex("blood")); add_child(fx); add_child(sound); sound.setup(); cam.near = .1; cam.far = 400; add_child(cam); cam.make_current()
+	var folk := Models.people(load("res://shaders/people.gdshader"), noise); car.driver.setup(folk[0]); car.setup(noise, _tex("beam")); crowd.setup(folk); add_child(crowd); props.setup(noise); props.fx = fx; add_child(props); fx.sky = video.sky_mat; fx.setup(noise, _tex("blood")); add_child(fx); add_child(sound); sound.setup(); cam.near = .1; cam.far = 400; add_child(cam); cam.make_current()
 	for i in 2: var l := SpotLight3D.new(); l.light_color = [Color(1, .90, .78), Color(.55, .75, 1)][i]; l.light_energy = [16, 12][i]; l.light_specular = 0; l.spot_range = 16; l.spot_angle = 42; l.shadow_enabled = i == 0; l.shadow_bias = .10; l.shadow_normal_bias = 3.0; l.light_volumetric_fog_energy = .2; l.visible = false; add_child(l); _show.append(l)
 	weapons.crowd = crowd; weapons.fx = fx; weapons.sound = sound; weapons.setup(self); add_child(events); events.crowd = crowd; events.props = props; events.fx = fx; events.sound = sound; events.video = video; events.car = car; events.setup(); refit(Save.v.car)
 	_wire(); _actions(); reset(); sound.volumes(); video.apply(city, crowd, props, fx, car); fx.weather = Conf.v.weather
@@ -63,6 +64,7 @@ func _wire() -> void:
 		for i in int(clampf(v * 2, 2, 14)): fx.add(car.at((randf() - .5) * 2, .1, (randf() - .5) * 4), Vector3((randf() - .5) * 3, .6, (randf() - .5) * 3), .8, .2, 1.1, .2)
 		if v > 5: sound.here("crash", clampf(v / 14, .2, .8)); fx.sparks(car.at(0, .15, 0), 16, car.vx, car.vz)
 		if v > 8: hurt((v - 8) * 4))
+	car.wiped.connect(func() -> void: if mode == DRIVE: sound.here("wiper", .30 if car.inside else .07))
 	car.shifted.connect(func() -> void: if mode == DRIVE: sound.here("gear", .35))
 	props.knocked.connect(func(t: StringName, x: float, z: float, s: float) -> void:
 		var g := clampf(s / 9, .15, 1)
@@ -195,7 +197,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("g_pause") or (ui.screen != "" and e.is_action_pressed("ui_cancel")):
 		if mode == DRIVE: pause()
 		else: ui.back()
-	elif mode == DRIVE and e.is_action_pressed("g_camera"): var a := ["near", "mid", "far", "hood"]; Conf.v.cam = a[(a.find(Conf.v.cam) + 1) % 4]
+	elif mode == DRIVE and e.is_action_pressed("g_camera"): var a := ["mid", "far", "hood", "cabin", "near"]; Conf.v.cam = a[(a.find(Conf.v.cam) + 1) % 5]
 	elif e is InputEventKey and e.pressed and e.alt_pressed and e.keycode == KEY_ENTER: Conf.v.window = "window" if Conf.v.window != "window" else "borderless"; video.apply_window()
 
 func _stick(a: int) -> float:
@@ -228,7 +230,7 @@ func _process(raw: float) -> void:
 	sound.listener = cam.position; var vents := []
 	for k: Vector2i in city.blocks:
 		for e: Block.Emitter in city.blocks[k].emitters: if e.kind < 2 and e.pos.distance_squared_to(cam.position) < 500 and vents.size() < 3: vents.append(e.pos)
-	sound.frame(dt, {tone = car.spec.tone, rpm = car.rpm, gas = car.gas, speed = car.speed, slip = car.slip, rain = fx.rain, wind = .5 + .4 * sin(_time * .31), panic = lerpf(.75, .4, crowd.heat), alive = maxf(0, _over_t / 3.4 - .5) if mode == OVER else 0.0 if mode == PAUSE else 1.0, menu = mode == MENU, danger = st.danger if mode == DRIVE else .2, shut = mode == PAUSE}, vents, props.wrecks); sound.horn(mode == DRIVE and Input.is_action_pressed("g_horn"))
+	sound.frame(dt, {tone = car.spec.tone, rpm = car.rpm, gas = car.gas, speed = car.speed, slip = car.slip, rain = fx.rain, wind = .5 + .4 * sin(_time * .31), panic = lerpf(.75, .4, crowd.heat), alive = maxf(0, _over_t / 3.4 - .5) if mode == OVER else 0.0 if mode == PAUSE else 1.0, menu = mode == MENU, danger = st.danger if mode == DRIVE else .2, shut = mode == PAUSE, inside = car.inside, calm = 1.0 if mode == MENU and ui.screen in ["garage", "story"] else 0.0, chase = events.chase() if mode == DRIVE else 0.0}, vents, props.wrecks); sound.horn(mode == DRIVE and Input.is_action_pressed("g_horn"))
 
 func _step(dt: float) -> void:
 	var live := mode == DRIVE; var inp: Array = _read() if live else [0.0, 0.0, .22 if mode == OVER and car.speed > .7 else 0.0, 0.0]; var ox := car.x; var oz := car.z; car.assist = Conf.v.assist and not _pad; car.health = st.hp / st.max; car.tick(dt, inp[0], inp[1], inp[2], inp[3])
@@ -273,15 +275,22 @@ func _draw(dt: float) -> void:
 	_time += dt; _camera(dt); var f := -cam.basis.z; var d := Vector2(f.x, f.z).normalized(); crowd.cam = cam.position; crowd.cam_dir = d; props.cam = cam.position; props.cam_dir = d; crowd.pose(); fx.tick(dt, cam.position, city.blocks); video.flash(fx.flash); st.hurt = maxf(0, st.hurt - dt * .9)
 	car.lights(((.5 if sin(_time * 31) > .3 else .1) if _over_t > 1 else .0) if mode == OVER else 1.0); car.mat.set_shader_parameter("blood", _blood); car.mat.set_shader_parameter("damage", 1 - st.hp / st.max)
 
+var _lean := 0.0; var _spy: Variant = null; var _stay := false ## for test pictures: the head stays turned
 func _camera(dt: float) -> void:
+	var seated: bool = Conf.v.cam == "cabin" and mode != OVER and mode != MENU; var up := Vector3.UP; cam.near = .1
+	if seated != car.inside: car.view(seated)
+	car.wipe(dt, fx.rain * (1 - fx.cover)); RenderingServer.global_shader_parameter_set(&"g_car", Vector4(car.x, car.z, sin(car.yaw), cos(car.yaw))); RenderingServer.global_shader_parameter_set(&"g_room", Vector4(car.hw, -car.hl * .9, car.hl * .42, car.y + float(car.info.roof[1])))
 	var sp := clampf(absf(car.speed) / 20, 0, 1); var t := city.town; st.shake = maxf(0, st.shake - dt * 2.2); var look: Vector3; cam.fov = float(Conf.v.fov) + sp * 5; var size: float = car.hl / 2.3
 	var stick := Vector2(-_stick(JOY_AXIS_RIGHT_X), _stick(JOY_AXIS_RIGHT_Y)) if mode == DRIVE else Vector2.ZERO # looking around: right mouse button or right stick
 	if stick.length() > .1: _look = _look.lerp(Vector2(stick.x * PI * .95, stick.y * .8), 1 - exp(-6 * dt))
-	elif not _held: _look = _look * exp(-4.5 * dt) if _look.length() > .002 else Vector2.ZERO
+	elif not _held and not _stay: _look = _look * exp(-4.5 * dt) if _look.length() > .002 else Vector2.ZERO
 	if mode == MENU and ui.screen == "garage":
 		var a := car.yaw + .66 + sin(_time * .16) * .24 + _orbit; var q := minf(6.4 * size, t.ray(car.x, car.z, sin(a), cos(a), 11) - .4); cam.position = Vector3(car.x + sin(a) * q, 1.9 * size, car.z + cos(a) * q); cam.fov = 52; look = Vector3(car.x + cos(a) * q * .30, .80 * size, car.z - sin(a) * q * .30); _cam_ready = false
 	elif mode == MENU:
 		var a := car.yaw + PI + 2.55 + sin(_time * .11) * .35; var q := minf(6 * size, t.ray(car.x, car.z, sin(a), cos(a), 8) - .5); cam.position = Vector3(car.x + sin(a) * q, 1.05 * size, car.z + cos(a) * q); look = Vector3(car.x - cos(a) * -1.7, .95 * size, car.z + sin(a) * -1.7); _yaw = a + PI; _cam_ready = false
+	elif Conf.v.cam == "cabin" and mode != OVER:
+		if not _cam_ready: _yaw = car.yaw; _cam_ready = true
+		_lean = U.damp(_lean, car.steer * .5, 5, dt); cam.fov += 8; cam.near = .04; _yaw = car.yaw; cam.transform = car.eye(dt, Vector2(_lean + clampf(_look.x, -2.5, 2.5), clampf(_look.y, -.7, .7))); var f := -cam.basis.z; look = cam.position + f * 10; up = cam.basis.y
 	elif Conf.v.cam == "hood" and mode != OVER:
 		var e: Array = car.spec.hood; cam.position = car.at(0, e[0], e[1]); var a := car.steer * .3 + _look.x; look = car.at(sin(a) * 12 + float(0), float(e[0]) - .27 - _look.y * 9, float(e[1]) + cos(a) * 11.3); _yaw = car.yaw; _cam_ready = true
 	else:
@@ -303,6 +312,7 @@ func _camera(dt: float) -> void:
 		var ahead := (4.6 + sp * 2.5) * (1 - turned); look = Vector3(car.x - bx * ahead, lerpf(y0, car.y + 1.3, turned), car.z - bz * ahead); if _roof > .01: look.y += _roof * .5
 	fx.cover = U.damp(fx.cover, 1.0 if t.ceiling(cam.position.x, cam.position.z, cam.position.y - 1.5) < INF else 0.0, 8, dt)
 	if mode != MENU: var s: float = (st.shake * st.shake * .16 + sp * sp * .005) * Conf.v.shake / 100.0; var q := _time * 34; cam.position += Vector3(sin(q) * s, sin(q * 1.31 + 2) * s, 0); look.y += sin(q * .9) * s * 1.5
-	_show[0].visible = mode == MENU and ui.screen == "garage"; _show[1].visible = _show[0].visible; cam.look_at(look)
+	_show[0].visible = mode == MENU and ui.screen == "garage"; _show[1].visible = _show[0].visible; cam.look_at(look, up)
+	if _spy: cam.look_at_from_position(_spy[0], _spy[1])
 	if _show[0].visible:
 		var s := cam.basis.x; var c := Vector3(car.x, 1, car.z); _show[0].look_at_from_position(cam.position - s * 2.6 * size + Vector3(0, 2.2, 0), c); _show[1].look_at_from_position(c - (cam.position - c) * .9 + s * 3 * size + Vector3(0, 3.4, 0), c)

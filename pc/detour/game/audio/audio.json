@@ -23,7 +23,7 @@
   "ui_move": 1,
   "ui_ok": 1,
   "ui_back": 1,
-  "mgun": 4,
+  "mgun": 6,
   "blast": 3,
   "rocket": 1,
   "empty": 1,
@@ -33,7 +33,22 @@
   "buy": 1,
   "cut": 3,
   "giant": 1,
-  "radio": 1
+  "radio": 1,
+  "mgun_tail": 2,
+  "rifle": 4,
+  "casing": 4,
+  "fall": 3,
+  "moan": 5,
+  "door": 3,
+  "bang": 3,
+  "creak": 3,
+  "bell": 1,
+  "sting": 3,
+  "stomp": 3,
+  "roar": 3,
+  "wiper": 1,
+  "tick": 2,
+  "paper": 1
  },
  "loops": {
   "rain": 18.0,
@@ -58,6 +73,8 @@
   "music_danger": 96.0,
   "horn": 1.0,
   "saw": 2.0,
-  "fire": 4.0
+  "fire": 4.0,
+  "music_calm": 72.0,
+  "music_chase": 48.0
  }
 }

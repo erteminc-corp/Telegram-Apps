@@ -39,6 +39,11 @@ func reset() -> void:
 func state() -> Dictionary:
 	return {} if kind in ["", "burst"] else {kind = kind, goal = goal, left = left / float(TIME[kind]), count = count}
 
+## How much of a hunt it is right now, for the music.
+func chase() -> float:
+	if kind not in ["horde", "giant"] or goal == Vector3.INF: return 0.0
+	return 1 - smoothstep(26, 60, Vector2(goal.x - car.x, goal.z - car.z).length())
+
 func _ahead(near: float, far: float) -> Vector2:
 	for k in 6:
 		var s := crowd._spot(car.x, car.z, sin(car.yaw), cos(car.yaw), near, far)
