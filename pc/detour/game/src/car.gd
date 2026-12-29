@@ -52,7 +52,7 @@ func setup(m: Dictionary, noise: Texture2D, beam: Texture2D) -> void:
 		var flip := Node3D.new(); w.add_child(flip); var i := _mesh(m.wheel, mat, flip); _spin.append(i)
 		if s < 0: flip.rotation.y = PI
 	for s: float in [-1.0, 1.0]:
-		var l := SpotLight3D.new(); l.position = Vector3(.62 * s, .92, 2.32); l.rotation = Vector3(-.065, PI + s * .02, 0); l.light_color = Color(1, .91, .78); l.light_energy = 26; l.spot_range = 62; l.spot_angle = 36; l.spot_attenuation = 1.15; l.light_projector = beam; l.shadow_enabled = true; l.shadow_bias = .06; l.shadow_normal_bias = 1.2; l.light_size = .06; l.light_volumetric_fog_energy = 1.4; l.light_specular = .8; _body.add_child(l); head.append(l)
+		var l := SpotLight3D.new(); l.position = Vector3(.62 * s, .92, 2.32); l.rotation = Vector3(-.085, PI + s * .02, 0); l.light_color = Color(1, .91, .78); l.light_energy = 95; l.spot_range = 62; l.spot_angle = 36; l.spot_attenuation = 1.15; l.light_projector = beam; l.shadow_enabled = true; l.shadow_bias = .06; l.shadow_normal_bias = 1.2; l.light_size = .06; l.light_volumetric_fog_energy = .16; l.light_specular = .8; _body.add_child(l); head.append(l)
 	tail = OmniLight3D.new(); tail.position = Vector3(0, .75, -2.75); tail.light_color = Color(1, .10, .05); tail.omni_range = 7; tail.light_energy = .6; tail.light_volumetric_fog_energy = 2; _body.add_child(tail)
 
 func _mesh(m: Mesh, k: Material, to: Node3D) -> MeshInstance3D:
@@ -66,7 +66,7 @@ func glow(n: String, k: float) -> void:
 	if _glow[i].distance_squared_to(v) > .0004: _glow[i] = v; mat.set_shader_parameter("part_e", _glow)
 
 func lights(k: float) -> void:
-	for l in head: l.light_energy = 26 * k
+	for l in head: l.light_energy = 95 * k
 	glow("lamp", 7 * k)
 
 func reset(px: float, pz: float) -> void:

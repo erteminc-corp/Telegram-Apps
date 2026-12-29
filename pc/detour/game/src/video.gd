@@ -6,7 +6,6 @@ const RATIO := {native = 1.0, quality = .667, balanced = .588, performance = .5,
 var env := Environment.new()
 var sky_mat := ShaderMaterial.new()
 var sun := DirectionalLight3D.new()
-var fill := OmniLight3D.new()
 var up: Object ## the engine module, null in a stock build
 var info := {}
 
@@ -74,7 +73,7 @@ func apply(city: City, crowd: Crowd, props: Props, fx: Fx, car: Car) -> void:
 	vp.texture_mipmap_bias = 0; vp.anisotropic_filtering_level = c.tex
 	if up: up.set_upscaler(u if u in ["dlss", "fsr", "xess"] else ""); up.set_frame_generation(c.fg != "", c.mult); up.set_low_latency(c.latency); up.reset_history()
 	var far: float = c.far; env.fog_depth_begin = far * .30; env.fog_depth_end = far * 1.02; env.fog_depth_curve = 1.3; env.fog_density = 1
-	env.volumetric_fog_enabled = c.fog > 0; env.volumetric_fog_density = .012; env.volumetric_fog_length = 70; RenderingServer.environment_set_volumetric_fog_volume_size([64, 64, 96, 144][c.fog], [48, 48, 72, 112][c.fog]); RenderingServer.environment_set_volumetric_fog_filter_active(c.fog > 1)
+	env.volumetric_fog_enabled = c.fog > 0; env.volumetric_fog_density = .009; env.volumetric_fog_length = 70; RenderingServer.environment_set_volumetric_fog_volume_size([64, 64, 96, 144][c.fog], [48, 48, 72, 112][c.fog]); RenderingServer.environment_set_volumetric_fog_filter_active(c.fog > 1)
 	env.ssao_enabled = c.ao > 0; RenderingServer.environment_set_ssao_quality([0, 1, 2, 3][c.ao], true, .5, 2, 50, 300); env.ssil_enabled = c.gi == 1; env.sdfgi_enabled = c.gi == 2; RenderingServer.environment_set_ssil_quality(RenderingServer.ENV_SSIL_QUALITY_MEDIUM, true, .5, 4, 50, 300); RenderingServer.gi_set_use_half_resolution(true)
 	env.ssr_enabled = c.ssr > 0; env.ssr_max_steps = [32, 32, 64, 128][c.ssr]; RenderingServer.environment_set_ssr_half_size(c.ssr < 3); env.glow_enabled = c.bloom; env.adjustment_brightness = c.bright / 100.0
 	var sz: int = [1024, 1024, 2048, 4096, 4096][c.shadow]; sun.shadow_enabled = c.shadow > 0; sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if c.shadow > 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS; RenderingServer.directional_shadow_atlas_set_size(sz, false); vp.positional_shadow_atlas_size = sz; vp.set_positional_shadow_atlas_quadrant_subdiv(0, Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_1); vp.set_positional_shadow_atlas_quadrant_subdiv(1, Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_1); vp.set_positional_shadow_atlas_quadrant_subdiv(2, Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_4); vp.set_positional_shadow_atlas_quadrant_subdiv(3, Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_4)

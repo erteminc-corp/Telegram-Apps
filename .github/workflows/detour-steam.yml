@@ -1,0 +1,65 @@
+# Sends a finished build of Detour for Windows to Steam. Started by hand only.
+# Repository secrets: STEAM_USERNAME, STEAM_PASSWORD (use a separate account that has
+# only the "Edit App Metadata" and "Publish App Changes To Steam" permissions).
+name: Upload Detour to Steam
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Number of the "Detour for Windows" run to upload (from its address)
+        required: true
+      app_id:
+        description: Steam App ID
+        required: true
+      depot_id:
+        description: Steam Depot ID (usually the App ID + 1)
+        required: true
+      branch:
+        description: Steam beta branch to update (leave empty to choose on the Steam site)
+        default: ""
+      guard:
+        description: Code from the Steam Guard letter (leave empty to confirm in the Steam app)
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Detour-Windows
+          path: Detour
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: steamcmd
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -q
+          sudo apt-get install -yq lib32gcc-s1 lib32stdc++6
+          mkdir "$RUNNER_TEMP/steamcmd"
+          curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar xz -C "$RUNNER_TEMP/steamcmd"
+          printf '#!/bin/sh\nexec "%s/steamcmd/steamcmd.sh" "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/steamcmd/steamcmd"
+          chmod +x "$RUNNER_TEMP/steamcmd/steamcmd"
+          echo "$RUNNER_TEMP/steamcmd" >> "$GITHUB_PATH"
+
+      - name: Upload
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}
+          STEAM_GUARD: ${{ inputs.guard }}
+          APP: ${{ inputs.app_id }}
+          DEPOT: ${{ inputs.depot_id }}
+          BRANCH: ${{ inputs.branch }}
+          RUN: ${{ inputs.run_id }}
+        run: |
+          echo "Open the Steam app on your phone: it may ask you to confirm the sign-in."
+          pc/detour/steam/upload.sh Detour "$APP" "$DEPOT" "$BRANCH" "GitHub run $RUN"

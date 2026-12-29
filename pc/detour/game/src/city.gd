@@ -32,6 +32,10 @@ func pending() -> int:
 func loaded() -> int:
 	return blocks.size()
 
+## Enough streets to start: the nearest blocks are always built first.
+func near_ready() -> bool:
+	return loaded() >= 9 or loaded() >= 6 and pending() == 0
+
 func tick(dt: float, x: float, z: float, vx: float, vz: float) -> void:
 	for k: Vector2i in _jobs.keys():
 		var job: Array = _jobs[k]

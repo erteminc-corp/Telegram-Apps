@@ -51,7 +51,7 @@ void fragment() {
 		if (shop > .5) {
 			float row = fract(b.y * 6.), id = h2(vec2(floor(b.x * 34.), floor(b.y * 6.)) + k);
 			float rack = step(b.y, .52 + .16 * float(2 - i)) * step(.18, fract(b.x * 1.5 + h1(k)));
-			if (rack > .5) { float item = step(row, .25 + .6 * id) * step(.1, fract(b.x * 34.)); if (item > .5 || row > .93) { col = item > .5 ? mix(vec3(.75), vec3(h1(id * 9.), h1(id * 17.), h1(id * 29.)), .65) * .6 : vec3(.32, .30, .28); lum = .75 - .15 * float(i); } }
+			if (rack > .5) { float item = step(row, .25 + .6 * id) * step(.1, fract(b.x * 34.)); if (item > .5 || row > .93) { col = item > .5 ? mix(vec3(.75), vec3(h1(id * 9.), h1(id * 17.), h1(id * 29.)), .85) * .8 : vec3(.32, .30, .28); lum = .75 - .15 * float(i); } }
 		} else {
 			float cx = h1(k), hw = .10 + .16 * h1(k + 2.), hh = .20 + .34 * h1(k + 4.);
 			if (abs(b.x - cx) < hw && b.y < hh) { col = vec3(.20, .13, .09) * (.6 + h1(k + 6.)); lum = .5; }
@@ -70,7 +70,8 @@ void fragment() {
 	}
 	vec3 lamp = mix(vec3(1., .58, .26), mix(vec3(1., .80, .52), vec3(.62, .80, 1.), step(.75, h1(seed * 19.))), step(.35, h1(seed * 23.)));
 	if (shop > .5) lamp = mix(vec3(1., .86, .66), vec3(.80, .92, 1.), step(.5, h1(seed * 23.)));
-	vec3 inside = col * lum * (lamp * lit * flick * mix(1.7, 2.3, shop) + vec3(.010, .013, .020));
+	if (shop > .5) col = col * col * 1.25;
+	vec3 inside = col * lum * (lamp * lit * flick * mix(1.7, 1.35, shop) + vec3(.010, .013, .020));
 	float dirt = texture(noise_tex, vec2(wp.x + wp.z, wp.y) * .35).r;
 	float cracked = 0.;
 	if (broken > .5) { // shards around the frame

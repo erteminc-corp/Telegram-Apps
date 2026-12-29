@@ -26,7 +26,7 @@ func _ready() -> void:
 	for n in car.find_children("*", "MeshInstance3D", true, false): n.layers = 2
 	_wire(); _actions(); reset(); sound.volumes(); video.apply(city, crowd, props, fx, car); car.paint(Conf.v.paint); fx.weather = Conf.v.weather
 	if OS.is_debug_build(): print("set up ", Time.get_ticks_msec())
-	while city.loaded() < 6 or city.pending() > 0: city.tick(1, car.x, car.z, 0, 0); await get_tree().process_frame
+	while not city.near_ready(): city.tick(1, car.x, car.z, 0, 0); await get_tree().process_frame
 	crowd.populate(car, 14, 60); _ready_ = true; get_viewport().disable_3d = false; var args := OS.get_cmdline_user_args(); var i := args.find("--smoke"); var j := args.find("--shots")
 	if i >= 0: _trial.smoke(self, args[i + 1])
 	elif j >= 0: _trial.shots(self, args[j + 1])
@@ -158,7 +158,7 @@ func _process(raw: float) -> void:
 	if mode == PAUSE or _wait > 0: # new streets are being built
 		if _wait > 0:
 			city.tick(1, car.x, car.z, 0, 0)
-			if city.loaded() >= 6 and city.pending() == 0: _wait = 0; props.sync(city.blocks, car.x, car.z); _ver = city.version; crowd.populate(car, 14, 60)
+			if city.near_ready(): _wait = 0; props.sync(city.blocks, car.x, car.z); _ver = city.version; crowd.populate(car, 14, 60)
 	if mode != PAUSE and _wait <= 0:
 		var slow := dt * (.35 if mode == OVER else 1.0); var n := 2 if slow > .026 else 1
 		for i in n: _step(slow / n)
