@@ -16,10 +16,10 @@
 Рівень графіки «Авто» сам знижує роздільність, якщо кадрів замало. Адреса з `#test` вимикає цикл гри й відкриває `window.G` для перевірок.
 Джерела й ліцензії: [CREDITS.md](CREDITS.md).
 
-## Performance rules
+## Правила швидкодії
 
-- Everything past `Quality.far` is hidden: `render.ts` fades geometry into the sky colour before that distance, `VIEW`/`seen()` in `city.ts` cull chunks, props and people there.
-- Street lamps are not three.js lights. They are one small loop appended to `ShaderChunk.lights_fragment_end` (`materials.ts`), so every lit material must go through `patch()` or `lit()` to receive the uniforms. Only the headlights and the sky cast shadows.
-- `buildChunk` is a generator: `City.update` spends about 1.6 ms per step on it.
-- People switch to the `lod` mesh from `tools/build_people.py` beyond `Quality.lod`, and always cast its shadow; the car casts the shadow of a simple proxy (`shadowOnly`).
-- "Авто" graphics moves along `LADDER` in `main.ts` by measured frame time and remembers the level.
+- Усе, що далі за `Quality.far`, не малюється: `render.ts` ще до цієї межі розчиняє геометрію в кольорі неба, а `VIEW`/`seen()` у `city.ts` відсікають квартали, предмети й людей.
+- Вуличні ліхтарі не є світлом three.js. Це один короткий цикл, доданий до `ShaderChunk.lights_fragment_end` (`materials.ts`), тож кожен освітлений матеріал має пройти через `patch()` або `lit()`, щоб отримати uniform-змінні. Тіні дають лише фари й небо.
+- `buildChunk` є генератором: `City.update` витрачає на нього близько 1,6 мс за крок.
+- Люди далі за `Quality.lod` малюються сіткою `lod` з `tools/build_people.py`, вона ж завжди дає їхню тінь. Тінь машини дає проста заміна (`shadowOnly`).
+- Графіка «Авто» рухається сходинками `LADDER` у `main.ts` за виміряним часом кадру й запам'ятовує рівень.
