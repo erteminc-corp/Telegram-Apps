@@ -5,9 +5,10 @@ import { collide, groundY, shadowOnly } from "./city";
 import { carMaterials } from "./materials";
 import { angDiff, clamp, damp, lerp } from "./util";
 
+const WM = new THREE.Matrix4(), ONE = new THREE.Matrix4(), FLIP = new THREE.Matrix4().makeRotationY(Math.PI);
 export interface Input { steer: number; gas: number; brake: number }
 export class Car {
-  group = new THREE.Group(); private body = new THREE.Group(); private wheels: THREE.Group[] = []; private steerWheel: THREE.Mesh; mats: THREE.Material[];
+  group = new THREE.Group(); private body = new THREE.Group(); private wheels: THREE.Group[] = []; private steerWheel: THREE.Mesh; private tyres!: THREE.InstancedMesh; mats: THREE.Material[];
   x = 0; z = 0; yaw = 0; vx = 0; vz = 0; speed = 0; slip = 0; steer = 0; rpm = 0.2; gear = 1; hl = 2.3; hw = 0.98; gas = 0; braking = false; airborne = 0;
   private y = 0; private vy = 0; private pitch = 0; private vp = 0; private roll = 0; private vr = 0; private spin = 0; private pvf = 0; private wy = [0, 0, 0, 0];
   onCrash: (impact: number, x: number, z: number) => void = () => {};
@@ -15,8 +16,8 @@ export class Car {
     this.mats = carMaterials(carMeta.materials); const mesh = (g: THREE.BufferGeometry) => { const o = new THREE.Mesh(g, this.mats); o.receiveShadow = true; o.frustumCulled = false; return o; };
     this.group.add(this.body); this.body.add(mesh(m.body)); this.steerWheel = mesh(m.steer); const p = new THREE.Group(); p.position.set(carMeta.steer[0]!, carMeta.steer[1]!, carMeta.steer[2]!); p.rotation.x = -0.45; p.add(this.steerWheel); this.body.add(p);
     // meta axles are in modelling space (front is negative), game forward is +z
-    [[1, 0], [-1, 0], [1, 1], [-1, 1]].forEach(([s, a]) => { const w = new THREE.Group(), i = new THREE.Group(); const o = mesh(m.wheel); if (s! < 0) o.rotation.y = Math.PI; i.add(o); w.add(i); w.position.set(carMeta.track * s!, carMeta.wheelRadius, -carMeta.axles[a!]!); this.group.add(w); this.wheels.push(w); });
-    this.group.rotation.order = "YXZ";
+    [[1, 0], [-1, 0], [1, 1], [-1, 1]].forEach(([s, a]) => { const w = new THREE.Group(), i = new THREE.Group(); w.add(i); w.position.set(carMeta.track * s!, carMeta.wheelRadius, -carMeta.axles[a!]!); this.group.add(w); this.wheels.push(w); });
+    this.group.rotation.order = "YXZ"; this.tyres = new THREE.InstancedMesh(m.wheel, this.mats, 4); this.tyres.frustumCulled = false; this.tyres.receiveShadow = true; this.group.add(this.tyres);
     { // the real model is heavy, so its shadow comes from a stack of slabs with the same outline
       const p = m.body.attributes.position!, N = 16, y: number[][] = Array.from({ length: N }, () => []), w = new Float32Array(N); for (let i = 0; i < p.count; i++) { const k = clamp(Math.floor(((p.getZ(i) + 2.4) / 4.8) * N), 0, N - 1); y[k]!.push(p.getY(i)); w[k] = Math.max(w[k]!, Math.min(0.92, Math.abs(p.getX(i)))); }
       const g: THREE.BufferGeometry[] = []; y.forEach((a, k) => { if (!a.length) return; a.sort((q, r) => q - r); const top = a[Math.floor(a.length * 0.97)]!, z = ((k + 0.5) / N) * 4.8 - 2.4, belt = Math.min(top, 1.15); g.push(new THREE.BoxGeometry(w[k]! * 2, belt - 0.42, 4.8 / N).translate(0, (belt + 0.42) / 2, z)); if (top > belt + 0.05) g.push(new THREE.BoxGeometry(Math.min(1.5, w[k]! * 2), top - belt, 4.8 / N).translate(0, (top + belt) / 2, z)); });
@@ -52,7 +53,7 @@ export class Car {
     const sp = (x: number, v: number, t: number, k: number, d: number): [number, number] => { v += ((t - x) * k - v * d) * dt; return [x + v * dt, v]; };
     [this.y, this.vy] = sp(this.y, this.vy, ty, 190, 14); [this.pitch, this.vp] = sp(this.pitch, this.vp, tp, 120, 9); [this.roll, this.vr] = sp(this.roll, this.vr, tr, 110, 8.5);
     this.group.position.set(this.x, 0, this.z); this.group.rotation.set(0, this.yaw, 0); this.body.position.y = this.y; this.body.rotation.set(this.pitch, 0, this.roll + Math.sin(performance.now() * 0.075) * 0.0007 * (1 + this.gas));
-    this.spin += (this.speed / carMeta.wheelRadius) * dt; this.wheels.forEach((w, i) => { w.position.y = carMeta.wheelRadius + this.wy[i]!; w.rotation.y = i < 2 ? this.steer : 0; const s = w.children[0]!; s.rotation.x = this.spin; }); this.steerWheel.rotation.y = this.steer * 7;
+    this.spin += (this.speed / carMeta.wheelRadius) * dt; this.wheels.forEach((w, i) => { w.position.y = carMeta.wheelRadius + this.wy[i]!; w.rotation.y = i < 2 ? this.steer : 0; const s = w.children[0]!; s.rotation.x = this.spin; w.updateMatrix(); s.updateMatrix(); this.tyres.setMatrixAt(i, WM.multiplyMatrices(w.matrix, s.matrix).multiply(i % 2 ? FLIP : ONE)); }); this.tyres.instanceMatrix.needsUpdate = true; this.steerWheel.rotation.y = this.steer * 7;
     const g = [0, 5.5, 10, 15.5, 30]; let gear = 1; while (gear < 4 && av > g[gear]!) gear++; const want = 0.16 + clamp((av - g[gear - 1]! * 0.72) / (g[gear]! - g[gear - 1]! * 0.72), 0, 1) * 0.72 + inp.gas * 0.12; this.gear = gear; this.rpm = damp(this.rpm, want, inp.gas ? 6 : 3.5, dt);
     this.mat("tail").emissiveIntensity = this.braking ? 9 : 1.6;
   }
