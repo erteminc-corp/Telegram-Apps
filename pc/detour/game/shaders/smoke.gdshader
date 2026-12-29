@@ -24,4 +24,4 @@ void fragment() {
 		ALBEDO = mix(vec3(.66, .70, .76), vec3(.06, .06, .065), k.z); EMISSION = ALBEDO * (vec3(.030, .036, .050) + vec3(.30, .34, .45) * g_flash); ALPHA = a; PREMUL_ALPHA_FACTOR = a;
 	}
 }
-void light() { DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * (LIGHT_IS_DIRECTIONAL ? .12 : .20); }
+void light() { DIFFUSE_LIGHT += min(LIGHT_COLOR * ATTENUATION, vec3(5.)) * (LIGHT_IS_DIRECTIONAL ? .12 : .20); }

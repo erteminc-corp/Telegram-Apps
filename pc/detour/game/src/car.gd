@@ -53,7 +53,7 @@ func setup(m: Dictionary, noise: Texture2D, beam: Texture2D) -> void:
 		if s < 0: flip.rotation.y = PI
 	for s: float in [-1.0, 1.0]:
 		var l := SpotLight3D.new(); l.position = Vector3(.62 * s, .92, 2.32); l.rotation = Vector3(-.085, PI + s * .02, 0); l.light_color = Color(1, .91, .78); l.light_energy = 95; l.spot_range = 62; l.spot_angle = 36; l.spot_attenuation = 1.15; l.light_projector = beam; l.shadow_enabled = true; l.shadow_bias = .06; l.shadow_normal_bias = 1.2; l.light_size = .06; l.light_volumetric_fog_energy = .16; l.light_specular = .8; _body.add_child(l); head.append(l)
-	tail = OmniLight3D.new(); tail.position = Vector3(0, .75, -2.75); tail.light_color = Color(1, .10, .05); tail.omni_range = 7; tail.light_energy = .6; tail.light_specular = .25; tail.light_volumetric_fog_energy = 2; _body.add_child(tail)
+	tail = OmniLight3D.new(); tail.position = Vector3(0, .75, -2.75); tail.light_color = Color(1, .10, .05); tail.omni_range = 7; tail.light_energy = .6; tail.light_specular = .04; tail.light_volumetric_fog_energy = 2; _body.add_child(tail)
 
 func _mesh(m: Mesh, k: Material, to: Node3D) -> MeshInstance3D:
 	var i := MeshInstance3D.new(); i.mesh = m; i.material_override = k; i.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC; to.add_child(i); return i
