@@ -44,6 +44,11 @@ func extrude(shape: PackedVector2Array, width: float, bevel: float, col: Color, 
 	for i in range(0, tri.size(), 3): x.append_array([o + tri[i], o + tri[i + 1], o + tri[i + 2], last + tri[i], last + tri[i + 2], last + tri[i + 1]])
 	return self
 
+## Moves everything added since vertex o.
+func shift(o: int, t: Transform3D) -> Kit:
+	for i in range(o, p.size()): p[i] = t * p[i]; n[i] = (t.basis * n[i]).normalized()
+	return self
+
 ## Makes every triangle face the way its normals point.
 func mesh(mat: Material = null) -> ArrayMesh:
 	for i in range(0, x.size(), 3):

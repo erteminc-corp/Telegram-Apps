@@ -59,6 +59,7 @@ func _draw() -> void:
 	if e.is_empty(): return
 	var m := w / 2; text(I18n.t("e_" + e.kind), Vector2(m, 62), 32, INK, HORIZONTAL_ALIGNMENT_CENTER); var sub := I18n.t("s_" + e.kind)
 	if e.kind == "horde": sub = sub % [e.count, Events.HORDE]
+	elif e.kind == "army": sub = sub % [e.count, Acts.GUARD]
 	text(sub, Vector2(m, 92), 21, DIM, HORIZONTAL_ALIGNMENT_CENTER); _bar(Vector2(m - 130, 104), 260, 4, e.left, AMBER)
 	if e.kind == "rescue" and e.count > 0: _bar(Vector2(m - 130, 112), 260, 4, e.count / 100.0, GREEN)
 	if e.goal != Vector3.INF: # arrow to the place

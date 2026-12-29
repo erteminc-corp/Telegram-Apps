@@ -68,6 +68,7 @@ func volumes() -> void:
 	if Conf.v.device in AudioServer.get_output_device_list() and AudioServer.output_device != Conf.v.device: AudioServer.output_device = Conf.v.device
 
 func _choose(k: String, i: int) -> AudioStream:
+	if k not in _clips: var one: AudioStreamOggVorbis = _load(k).duplicate(); one.loop = false; _clips[k] = [one] # a loop, played once
 	var a: Array = _clips[k]
 	if i >= 0: return a[i % a.size()]
 	var n: int = 0 if a.size() == 1 else (int(_pick.get(k, 0)) + 1 + randi() % (a.size() - 1)) % a.size(); _pick[k] = n; return a[n]
@@ -115,8 +116,8 @@ func frame(dt: float, s: Dictionary, vents: Array, wrecks: Array) -> void:
 	var calm: float = s.get("calm", 0.0); var chase: float = s.get("chase", 0.0); _to("calm", _calm, calm * .9, 1.2, dt); _to("chase", _chase, chase * .62, 1.4, dt); _to("music", _music, (1 - calm) * (1 - chase * .85), 1.2, dt)
 	if not s.menu and not s.shut: _city(dt)
 	var roll := clampf(sp / 20, 0, 1); var skid := clampf((s.slip - 1.6) / 4, 0, 1); _to("roll", _loops.roll, m * roll * roll * .5, 8, dt); _loops.roll.pitch_scale = .6 + roll * .7; _to("spray", _loops.spray, m * roll * s.rain * .55, 6, dt); _to("skid", _loops.skid, m * skid * .8, 12, dt); _loops.skid.pitch_scale = .85 + clampf(sp / 25, 0, 1) * .35
-	_to("rain", _loops.rain, minf(1, s.rain * 12) * .16 + s.rain * .8, 2.5, dt); _to("roof", _loops.roof, 0.0 if s.menu else s.rain * .45, 3, dt); _to("wind", _loops.wind, .16 + s.wind * .3 + roll * .2, 2, dt); _to("panic", _loops.panic, s.panic, 1, dt)
-	_sync.set_sync_stream_volume(1, linear_to_db(clampf((s.danger - .25) * 1.3, 0, 1) + 1e-3)); _danger_low.cutoff_hz = U.damp(_danger_low.cutoff_hz, 2600 + pow(s.danger, 1.4) * 15000, 1, dt); _muffle.cutoff_hz = U.damp(_muffle.cutoff_hz, 700.0 if s.shut else 20000.0, 9, dt)
+	var shell := .5 if s.get("inside", false) else 1.0; _to("rain", _loops.rain, (minf(1, s.rain * 12) * .16 + s.rain * .8) * shell, 4, dt); _to("roof", _loops.roof, 0.0 if s.menu else s.rain * (.45 if shell == 1 else .85), 4, dt); _to("wind", _loops.wind, (.16 + s.wind * .3 + roll * .2) * shell, 4, dt); _to("panic", _loops.panic, s.panic, 1, dt)
+	_sync.set_sync_stream_volume(1, linear_to_db(clampf((s.danger - .25) * 1.3, 0, 1) + 1e-3)); _danger_low.cutoff_hz = U.damp(_danger_low.cutoff_hz, 2600 + pow(s.danger, 1.4) * 15000, 1, dt); _muffle.cutoff_hz = U.damp(_muffle.cutoff_hz, 700.0 if s.shut else 6500.0 if s.get("inside", false) else 20000.0, 9, dt)
 	for i in 3:
 		var p := _steam[i]
 		if i < vents.size(): p.position = vents[i]; p.volume_db = -9

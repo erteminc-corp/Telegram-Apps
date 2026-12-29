@@ -19,12 +19,15 @@ signal groan(a: Agent, attack: bool)
 signal claw(a: Agent)
 signal step(a: Agent)
 signal turned(a: Agent)
+signal fell(a: Agent, speed: float)
 
 class Agent:
 	var hp := 100.0; var cut := Vector2.ZERO; var brute := false; var lure := false ## lure: belongs to a random event
 	var body: int; var male: bool; var zombie: bool; var state: int; var x: float; var y: float; var z: float; var yaw: float; var spd := 0.0; var want := 0.0; var phase: float; var t: float; var seed01: float; var runner: bool; var cw := 1
 	var vx := 0.0; var vy := 0.0; var vz := 0.0; var rx := 0.0; var ry := 0.0; var rz := 0.0; var wx := 0.0; var wy := 0.0; var wz := 0.0; var blood := 0.0; var scale := 1.0; var foe: Agent; var voice := 1.0; var dead := false; var crawl := false
 	var tx: float; var tz: float; var cd := 0.0; var nav := 0.0; var px: float; var pz: float; var free := true; var stuck := 0.0; var hold := 0.0; var danger := 0.0; var ax := 0.0; var az := 0.0; var h: PackedFloat32Array; var age := 0.0
+	var arms := false; var aim := 0.0; var kick := 0.0 ## a soldier, where they point the rifle
+	var stalk := false; var falls := false; var rises := false ## falls: came off a roof; rises: gets up again after it
 	var skel: Skeleton3D; var mesh: MeshInstance3D; var far := false; var shown := false
 
 var town: Town
@@ -66,22 +69,24 @@ func _release(a: Agent) -> void:
 
 func _paint(a: Agent) -> void:
 	if not a.mesh: return
+	if a.arms or a.stalk:
+		var c := Vector4(.085, .10, .05, .3) if a.arms else Vector4(.02, .02, .022, .3); a.mesh.set_instance_shader_parameter("cut", a.cut); a.mesh.set_instance_shader_parameter("skin", Vector4(.5, .36, .28, a.blood * .4) if a.arms else Vector4(.42, .42, .40, .2)); a.mesh.set_instance_shader_parameter("top", c); a.mesh.set_instance_shader_parameter("pants", Vector4(c.x * .85, c.y * .85, c.z * .85, 0.0 if a.arms else 1.0)); a.mesh.set_instance_shader_parameter("hair", Vector4(.05, .05, .04, .3)); return
 	var r := U.Rng.new(int(a.seed01 * 1e9)); var s: Color = r.pick(ZSKIN if a.zombie else SKIN); var t: Color = r.pick(TOPS); var q: Color = r.pick(PANTS); var h: Color = r.pick(HAIR); var k := .7 if a.zombie else 1.0; r.next()
 	a.mesh.set_instance_shader_parameter("cut", a.cut); a.mesh.set_instance_shader_parameter("skin", Vector4(s.r, s.g, s.b, a.blood)); a.mesh.set_instance_shader_parameter("top", Vector4(t.r * k, t.g * k, t.b * k, fposmod(a.seed01 * 7.3, 1))); a.mesh.set_instance_shader_parameter("pants", Vector4(q.r * k, q.g * k, q.b * k, 1 if a.zombie else 0)); a.mesh.set_instance_shader_parameter("hair", Vector4(h.r, h.g, h.b, r.next()))
 
-func _make(x: float, z: float, zombie: bool) -> Agent:
-	var a := Agent.new(); a.body = _r.randi() % _defs.size(); a.male = _defs[a.body].male; a.zombie = zombie; a.state = St.WANDER if zombie else St.WALK; a.x = x; a.z = z; a.y = town.ground(x, z); a.yaw = _r.randf() * TAU; a.phase = _r.randf() * TAU; a.t = _r.randf() * 4; a.seed01 = _r.randf(); a.runner = zombie and _r.randf() < .16 + heat * .25; a.cw = 1 if _r.randf() < .5 else -1
+func _make(x: float, z: float, zombie: bool, body := -1) -> Agent:
+	var a := Agent.new(); a.body = _r.randi() % _defs.size() if body < 0 else body; a.male = _defs[a.body].male; a.zombie = zombie; a.state = St.WANDER if zombie else St.WALK; a.x = x; a.z = z; a.y = town.ground(x, z); a.yaw = _r.randf() * TAU; a.phase = _r.randf() * TAU; a.t = _r.randf() * 4; a.seed01 = _r.randf(); a.runner = zombie and _r.randf() < .16 + heat * .25; a.cw = 1 if _r.randf() < .5 else -1
 	a.blood = .25 + _r.randf() * .75 if zombie else 0.0; a.scale = .95 + _r.randf() * .1; a.voice = 1 + _r.randf() * 6; a.crawl = zombie and _r.randf() < .07; a.tx = x; a.tz = z; a.px = x; a.pz = z; a.h = PackedFloat32Array()
 	for q in 13: a.h.append(U.hash4(int(a.seed01 * 1e6), q))
 	_node(a); agents.append(a); return a
 
 ## A giant that bullets wear down slowly.
-func giant(x: float, z: float) -> Agent:
-	var a := _make(x, z, true); a.brute = true; a.hp = 1500; a.scale = 1.55; a.runner = false; a.crawl = false; a.state = St.CHASE; a.blood = .9; _paint(a); return a
+func giant(x: float, z: float, body := -1) -> Agent:
+	var a := _make(x, z, true, body); a.brute = true; a.hp = 1500; a.scale = 1.55; a.runner = false; a.crawl = false; a.state = St.CHASE; a.blood = .9; _paint(a); return a
 
 ## Someone who waits by the road and waves.
-func survivor(x: float, z: float) -> Agent:
-	var a := _make(x, z, false); a.state = St.WAIT; a.lure = true; return a
+func survivor(x: float, z: float, body := -1) -> Agent:
+	var a := _make(x, z, false, body); a.state = St.WAIT; a.lure = true; return a
 
 func remove(a: Agent) -> void:
 	if a in agents: agents.erase(a); _release(a)
@@ -183,7 +188,7 @@ func tick(dt: float, car: Car, active: bool) -> void:
 		var a := agents[i]; a.t += dt; a.cd -= dt; var cdx := car.x - a.x; var cdz := car.z - a.z; var cd := sqrt(cdx * cdx + cdz * cdz)
 		if a.state == St.FLY: _fly(a, dt); continue
 		if a.state == St.DOWN: var k := exp(-4 * dt); a.rx = U.damp(a.rx, a.wx, 9, dt); a.rz = U.damp(a.rz, 0, 9, dt); a.x += a.vx * dt; a.z += a.vz * dt; a.vx *= k; a.vz *= k; continue
-		if a.state == St.WAIT: a.yaw += clampf(U.angle_diff(atan2(cdx, cdz), a.yaw), -3 * dt, 3 * dt); a.spd = 0; a.phase += dt * 5
+		if a.state == St.WAIT: a.yaw += clampf(U.angle_diff(a.aim if a.arms else atan2(cdx, cdz), a.yaw), -(6.0 if a.arms else 3.0) * dt, (6.0 if a.arms else 3.0) * dt); a.spd = 0; a.phase += dt * 5
 		if a.state == St.TURN: # bitten: lies still, then gets up as one of them
 			if a.t > 3.4 and not a.zombie: a.zombie = true; a.blood = .8; a.runner = _r.randf() < .6; _paint(a); turned.emit(a)
 			a.rx = smoothstep(0, .7, a.t) * 1.5 if a.t < .7 else 1.5 * (1 - smoothstep(4, 5.4, a.t)) if a.t > 4 else 1.5
@@ -219,7 +224,7 @@ func tick(dt: float, car: Car, active: bool) -> void:
 			var fd := Vector2(f.x - a.x, f.z - a.z).length() if f else 1e9; var gap := maxf(absf(lx) - car.hw, absf(lz) - car.hl)
 			if active and (a.lure or a.brute or cd < (40.0 if horn else 26.0) and cd < fd + 4):
 				var qx := clampf(lx, -car.hw, car.hw); var qz := clampf(lz, -car.hl, car.hl); a.state = St.CHASE; tx = car.x + fz * qx + fx * qz; tz = car.z - fx * qx + fz * qz; a.want = .7 if a.crawl else 4.6 if a.runner else 1.7 + a.seed01 * .9
-				if a.brute: a.want = 3.3 + minf(2.2, cd * .05)
+				if a.brute: a.want = 3.8 + minf(4.4, cd * .12) if a.stalk else 3.3 + minf(2.2, cd * .05)
 				if gap < (1.1 if a.brute else .75) and level:
 					a.state = St.ATTACK; a.want = .2
 					if a.cd < 0: a.cd = .7 + _r.randf() * .5; claw.emit(a)
@@ -301,7 +306,7 @@ func tick(dt: float, car: Car, active: bool) -> void:
 			if a.state == St.WANDER: a.t = 99
 			elif a.state == St.WALK: a.cw = -a.cw; _corner(a)
 		var foot := floori(a.phase / PI); a.phase += maxf(gone, mv * .25) * (5.0 if a.crawl else 2.35 if a.spd > 3 else 3.9) / a.scale; a.y = U.damp(a.y, town.ground(a.x, a.z, a.y), 14, dt)
-		if cd < 20 and a.spd > 2.4 and floori(a.phase / PI) != foot: step.emit(a)
+		if (cd < 20 or a.brute and cd < 45) and a.spd > 2.4 and floori(a.phase / PI) != foot: step.emit(a)
 
 func _fly(a: Agent, dt: float) -> void:
 	a.vy -= 13 * dt; a.x += a.vx * dt; a.y += a.vy * dt; a.z += a.vz * dt; a.rx += a.wx * dt; a.ry += a.wy * dt; a.rz += a.wz * dt; var q := town.collide(Vector2(a.x, a.z), .35, a.y)
@@ -311,8 +316,10 @@ func _fly(a: Agent, dt: float) -> void:
 	var g := town.ground(a.x, a.z, a.y)
 	if a.y < g:
 		a.y = g
+		if a.falls and a.vy < -7: a.falls = false; fell.emit(a, -a.vy); a.vy *= .3
 		if a.vy < -3: a.vy *= -.28; a.vx *= .6; a.vz *= .6; a.wx *= .4; a.wy *= .4; a.wz *= .4
 		else: a.state = St.DOWN; a.t = 0; a.dead = true; a.vy = 0; a.rx = wrapf(a.rx, -PI, PI); a.rz = wrapf(a.rz, -PI, PI); a.wx = 1.52 if a.rx > 0 else -1.52
+		if a.state == St.DOWN and a.rises: a.rises = false; a.dead = false; a.state = St.TURN; a.t = 1.6; a.ry = 0; a.rz = 0; a.rx = 1.5
 
 func _seen(a: Agent) -> bool:
 	var dx := a.x - cam.x; var dz := a.z - cam.z; var l := dx * cam_dir.x + dz * cam_dir.y; return l > -9 and l < reach + 10 and absf(dx * cam_dir.y - dz * cam_dir.x) < maxf(0, l) * 1.6 + 9
@@ -341,6 +348,8 @@ func _pose(a: Agent, bones: bool) -> void:
 			if a.state == St.TURN and a.t > 3: var q := sin(a.t * 26) * .15; e[CHE] = Vector3(q, q, 0); e[NEC] = Vector3(-q * 2, q, 0)
 		St.CAUGHT:
 			var q := tm * 11 + sd * 9; e[SPI] = Vector3(-.25 + sin(q) * .14, sin(q * .7) * .3, 0); e[CHE].x = -.15; e[HEA] = Vector3(-.5, sin(q * .6) * .5, 0); e[UAL] = Vector3(-1.9 + sin(q) * .5, 0, .5); e[UAR] = Vector3(-1.7 + cos(q) * .6, 0, -.5); e[LAL].x = -.9 + sin(q * 1.3) * .5; e[LAR].x = -.9 + cos(q * 1.2) * .5; e[THL].x = -.3; e[CAL].x = .5; e[THR].x = .2; e[CAR_].x = .5; hip = -.07
+		St.WAIT when a.arms:
+			var q := a.kick * .06; e[UAR] = Vector3(-.95 + q, 0, .42); e[LAR].x = -1.15; e[UAL] = Vector3(-1.30 + q, 0, -.55); e[LAL].x = -.45; e[THL] = Vector3(-.28, 0, .10); e[CAL].x = .30; e[THR] = Vector3(.18, 0, -.10); e[CAR_].x = .14; e[SPI] = Vector3(.06 - q, 0, 0); e[HEA] = Vector3(.08, 0, 0); hip = -.05
 		St.WAIT:
 			var q := sin(a.phase * 1.6); e[UAL] = Vector3(-2.7 + q * .25, 0, .35 + q * .3); e[UAR] = Vector3(-2.6 - q * .25, 0, -.35 + q * .3); e[LAL].x = -.4 + q * .3; e[LAR].x = -.4 - q * .3; e[SPI] = Vector3(-.05, 0, q * .08); hip = -.02 + absf(q) * .04
 		_:

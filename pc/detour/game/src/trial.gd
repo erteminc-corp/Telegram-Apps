@@ -77,6 +77,22 @@ func _look(g: Node, dir: String, names: PackedStringArray) -> void:
 			var b := t.block(best.x, best.y); x = b.x - 3.5; z = t.z_street(best.y); yaw = PI / 2; g._spy = [Vector3(b.x - 4.5, 4.6, b.y - 5.5), Vector3((b.x + b.z) / 2 + 2, 2.4, (b.y + b.w) / 2 - 4)]; gas = 0
 			for it: Array in t.plan(best.x, best.y).items: if it[0] in [&"police", &"canopy"]: var fr := Lots.at(it[1], it[2], it[3]); var far_: float = it[5] / 2 + 13 if it[0] == &"police" else 11.0; g._spy = [fr.at(-6, 2.6, far_), fr.at(0, 4.5 if it[0] == &"police" else 2.6, 0)]
 			g.car.reset(x, z); g.car.yaw = yaw; g._wait = 1; await _settle(g); g._intro = 0; g.auto = [0.0, 0.0, 0.0]; await _frames(g, 40, 4); print(full, best); await _save(g, dir, full.replace("/", "_")); g._spy = null; continue
+		if n == "act": # act/<car>/<event or shock>/<frames>: seen from close by
+			var k := q[2]; var wait_ := int(q[3]) if q.size() > 3 else 150; g.events.reset(); g.auto = [0.0, 0.0, 0.0]; Save.v.guns = []; g.refit(id)
+			if k in ["fall", "drop", "window", "wild"]:
+				for i in 60: if g.events.acts.shock(k): print(k, " try ", i); break
+			else:
+				for i in 30: if g.events.kind == "": g.events.begin(k)
+			var ac: Acts = g.events.acts; var who: Crowd.Agent = g.crowd.agents[-1]
+			if k == "army": var d := ac._bags.position; var c := t.collide(Vector2(d.x + sin(ac._bags.rotation.y + PI) * 13, d.z + cos(ac._bags.rotation.y + PI) * 13), 1.5); g.car.reset(c.x, c.y); g.car.x = c.x; g.car.z = c.y
+			for i in wait_: g.auto = [0.0, 0.0, 0.0]; await _frames(g, 1, 0)
+			match k:
+				"army": var o := ac._bags.transform; g._spy = [o * Vector3(-4.2, 2.3, -4.0), o * Vector3(.6, 1.1, 3)]
+				"heli": var o := ac.copter.global_transform; g._spy = [o.origin + Vector3(12, -6, 9), o.origin]
+				"stalker": who = ac.stalker; g._spy = [Vector3(who.x + sin(who.yaw + .5) * 4.2, 1.5, who.z + cos(who.yaw + .5) * 4.2), Vector3(who.x, 1.35, who.z)]
+				"wild": var w: Props.Wreck = g.props.wrecks[-1]; g._spy = [Vector3(w.x + sin(w.yaw + .5) * 9, 2.2, w.z + cos(w.yaw + .5) * 9), Vector3(w.x, .8, w.z)]
+				_: if not ac._at.is_empty(): var q0: Vector2 = ac._at[0]; var q1: Vector2 = q0 + ac._at[1] * 2.5 - Vector2(sin(g.car.yaw), cos(g.car.yaw)) * 6; g._spy = [Vector3(q1.x, 1.8, q1.y), Vector3(q0.x + ac._at[1].x, clampf(who.y + .8, 1, 9), q0.y + ac._at[1].y)]
+			g._stay = true; await _frames(g, 5, 5); print(full, " ", g.crowd.agents.size(), " squad ", ac.squad.size()); await _save(g, dir, full.replace("/", "_")); g._spy = null; g._stay = false; continue
 		Conf.v.cam = "cabin" if n == "cab" else "mid"
 		if n == "cab": # cab/<car>/<turn of the head, percent of a radian>/<down>/<wheel, percent>
 			var a: Array = Array(q.slice(2)).map(func(w: String) -> float: return float(w) / 100); g._look = Vector2(a[0] if a.size() > 0 else 0.0, a[1] if a.size() > 1 else 0.0); g.auto = [a[2] if a.size() > 2 else 0.0, .5, 0.0]; g._stay = true; await _frames(g, 50, 4); print(full); await _save(g, dir, full.replace("/", "_")); g._stay = false; continue
@@ -110,7 +126,8 @@ func sim(g: Node, dir: String) -> void:
 			var a := U.angle_diff(PI / 2, g.car.yaw); g.auto = [clampf(a * 1.6 + (g.car.z - axis) * .06, -1, 1), 1.0, 0.0]
 			if g.st.hp < 30: g.st.hp = g.st.max
 			if OS.has_environment("DBG") and f % 120 == 0: print(f, " ", snappedf(g.car.x, .1), " ", snappedf(g.car.z, .1), " y", snappedf(g.car.y, .1), " yaw", snappedf(g.car.yaw, .01), " v", snappedf(g.car.speed, .1), " ", g.events.kind, " m", g.mode, " w", g._wait, " a", g.car.air)
-			if f % 420 == 60: g.events.reset(); g.events.begin(["horde", "drop", "rescue", "giant", "dark", "mist", "burst"][(f / 420) % 7])
+			if f % 420 == 60: g.events.reset(); g.events.begin(["horde", "army", "stalker", "heli", "drop", "rescue", "giant", "dark", "mist", "burst"][(f / 420 + (5 if id == "saloon" else 0)) % 10])
+			if f % 300 == 200: g.events.acts.shock(["fall", "drop", "window", "wild", "chase"][(f / 300) % 5])
 			await _ticks(g, 1); low = minf(low, g.car.y); high = maxf(high, g.car.y); worst = maxf(worst, absf(g.car.body.position.y - t.ground(g.car.x, g.car.z, g.car.y))); tilt = maxf(tilt, absf(g.car._pitch)); air = maxf(air, g.car.air)
 			calm = calm + 1 if absf(g.car.speed) < .5 else 0
 			if calm > 180: calm = 0; g.car.reset(g.car.x + 12, axis); g.car.yaw = PI / 2; print("stuck at ", g.car.x, " ", id)

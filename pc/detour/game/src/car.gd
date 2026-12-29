@@ -125,7 +125,7 @@ var _moon: OmniLight3D; var _eye_off := Vector3.ZERO; var _was := 0.0
 func _dress(dt: float, along: float, across: float, brake: float) -> void:
 	_sway = _sway.lerp(Vector2(across, along), 1 - exp(-6 * dt)); var a := signf(steer) * 1.95 * pow(clampf(absf(steer) / .62, 0, 1), .62); _arc = U.damp(_arc, a, 14, dt); _rim.get_node("wheel").rotation.y = _arc; _hands.rotation.y = clampf(_arc, -.8, .8)
 	if not driver.visible: return
-	var k: Transform3D = _rim.transform * _hands.transform; var wrist := Vector3(.066, .100, .010); driver.pose(clampf(steer * .9, -.5, .5), k * (_hands.get_node("l").transform * wrist), k * (_hands.get_node("r").transform * wrist), gas, brake, clampf(-_sway.x * .012, -.12, .12)); _show_rpm = U.damp(_show_rpm, rpm, 12, dt)
+	var k: Transform3D = _rim.transform * _hands.transform; var wrist := Vector3(.064, .078, .008); driver.pose(clampf(steer * .9, -.5, .5), k * (_hands.get_node("l").transform * wrist), k * (_hands.get_node("r").transform * wrist), gas, brake, clampf(-_sway.x * .012, -.12, .12)); _show_rpm = U.damp(_show_rpm, rpm, 12, dt)
 	for i in _needles.size():
 		var d: Dictionary = info.dials[i]; var v := 0.0
 		match String(d.kind):

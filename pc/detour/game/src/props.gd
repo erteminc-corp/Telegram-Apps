@@ -10,7 +10,7 @@ signal wreck_hit(speed: float, w: Wreck, x: float, z: float)
 class Body:
 	var type: StringName; var pos: Vector3; var q: Quaternion; var v := Vector3.ZERO; var w := Vector3.ZERO; var awake := false; var block: Block; var col: Color; var cd := 0.0
 class Wreck:
-	var x: float; var z: float; var yaw: float; var vx := 0.0; var vz := 0.0; var w := 0.0; var block: Block; var col: Color; var cd := 0.0; var alarm := 0.0; var armed := false; var police := false
+	var x: float; var z: float; var yaw: float; var vx := 0.0; var vz := 0.0; var w := 0.0; var block: Block; var col: Color; var cd := 0.0; var alarm := 0.0; var armed := false; var police := false; var drive := 0.0; var turn := 0.0; var smash := 0.0 ## drive: seconds it still runs wild
 class Kitbox:
 	var pos: Vector3; var yaw: float; var block: Block; var key: Vector3i
 class Post:
@@ -187,11 +187,13 @@ func tick(dt: float, car: Car, wind: Vector2) -> void:
 					if o <= 0 or l < 1e-3: continue
 					var nx := ex / l; var nz := ez / l; var rv := (car.vx - w.vx) * nx + (car.vz - w.vz) * nz; w.x += nx * o * (1 - give); w.z += nz * o * (1 - give); car.x -= nx * o * give; car.z -= nz * o * give
 					if rv > 0:
+						if w.drive > 0: w.drive = 0; w.smash = rv
 						w.vx += nx * rv * (1 - give) * 1.5; w.vz += nz * rv * (1 - give) * 1.5; w.w += b * (cos(w.yaw) * nx - sin(w.yaw) * nz) * rv * .18; car.shove(1 - minf(.5, rv * .035))
 						if w.cd < 0 and rv > 1.5: w.cd = .5; wreck_hit.emit(rv, w, (px + qx) / 2, (pz + qz) / 2)
+		if w.drive > 0: w.drive -= dt; w.yaw += w.turn * dt; w.vx = sin(w.yaw) * 17; w.vz = cos(w.yaw) * 17; w.w = 0
 		if absf(w.vx) + absf(w.vz) + absf(w.w) > .01:
 			var f := exp(-3.2 * dt); w.x += w.vx * dt; w.z += w.vz * dt; w.yaw += w.w * dt; w.vx *= f; w.vz *= f; w.w *= f
-			for b: float in [1.35, -1.35]: var p := Vector2(w.x + sin(w.yaw) * b, w.z + cos(w.yaw) * b); var q := town.collide(p, .86); w.x += q.x - p.x; w.z += q.y - p.y
+			for b: float in [1.35, -1.35]: var p := Vector2(w.x + sin(w.yaw) * b, w.z + cos(w.yaw) * b); var q := town.collide(p, .86); w.x += q.x - p.x; w.z += q.y - p.y; if town.hit and w.drive > 0 and absf(w.vx * town.n.x + w.vz * town.n.y) > 4: w.drive = 0; w.smash = 15; w.vx *= -.15; w.vz *= -.15; w.w = (randf() - .5) * 3
 		if not _seen(w.x, w.z, 6): continue
 		var c := cos(w.yaw) * .76; var s := sin(w.yaw) * .76; var g0 := town.ground(w.x + c, w.z - s); var g1 := town.ground(w.x - c, w.z + s); var t := Transform3D(Basis.from_euler(Vector3(0, w.yaw, (g0 - g1) / 1.52)), Vector3(w.x, (g0 + g1) / 2, w.z)); _shell.set_instance_transform(wn, t); _trim.set_instance_transform(wn, t); _shell.set_instance_color(wn, w.col); wn += 1
 	_bars(car); _shell.visible_instance_count = wn; _trim.visible_instance_count = wn

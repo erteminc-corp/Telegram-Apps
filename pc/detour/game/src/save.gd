@@ -18,7 +18,7 @@ const POWER := [34.0, 42.0, 51.0, 62.0, 78.0, 101.0]
 const R_RELOAD := [16.0, 13.5, 11.0, 9.0, 7.0, 5.0]
 const R_BLAST := [3.6, 4.1, 4.7, 5.4, 6.2, 7.0]
 ## What things pay. Difficulty multiplies all of it.
-const PAY := {ram = 5, shot = 3, blast = 3, cut = 5, runner = 2, giant = 120, km = 20, human = -15}
+const PAY := {ram = 5, shot = 3, blast = 3, cut = 5, runner = 2, giant = 120, stalker = 260, km = 20, human = -15}
 
 static var v := {coins = 0, total = 0, car = "jeep", cars = ["jeep"], up = {}, look = {}, guns = ["gun"], lv = {}, story = false}
 

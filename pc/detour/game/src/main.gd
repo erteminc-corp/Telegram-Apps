@@ -94,22 +94,28 @@ func _wire() -> void:
 		if how == &"cut": sound.play("cut", a.x, a.z, 1.1); car.shove(.972 + .005 * Save.gun("blades", "sharp")); shake(.25); _blood = minf(1, _blood + (.1 if Conf.v.blood else 0.0))
 		elif how == &"shot": sound.play("flesh", a.x, a.z, .5)
 		if Conf.v.blood and how != &"blast": fx.splat(Vector3(a.x, a.y + .9, a.z), a.vx * .7, a.vz * .7, 16 if how == &"cut" else 7)
-		if mode == DRIVE: _kill(a, Save.PAY.get(String(how), 3)))
+		if mode == DRIVE and events.helping: events.felled(a)
+		elif mode == DRIVE: _kill(a, Save.PAY.get(String(how), 3)))
+	crowd.fell.connect(func(a: Crowd.Agent, v: float) -> void:
+		sound.play("fall", a.x, a.z, 1.8, {max = 70}); if Conf.v.blood: fx.splat(Vector3(a.x, a.y + .3, a.z), 0, 0, 22)
+		if Vector2(a.x - car.x, a.z - car.z).length() < 9: shake(.3))
 	crowd.rammed.connect(func(a: Crowd.Agent, s: float) -> void: sound.play("crash", a.x, a.z, 1); sound.play("flesh", a.x, a.z, 1); shake(1); rumble(1, .3); car.dent(a.x, a.z, .9, .12); hurt(3 + s * .5))
 	weapons.boom.connect(func(x: float, y: float, z: float, r: float) -> void: _explode(Vector3(x, y, z), r, false))
 	weapons.clip.connect(func(empty: bool) -> void: sound.here("empty" if empty else "loaded", .6))
 	events.boom.connect(func(p: Vector3, r: float) -> void: _explode(p, r, true))
-	events.begun.connect(func(k: String) -> void: if k in ["dark", "mist", "horde", "giant"]: st.danger = maxf(st.danger, .5))
+	events.begun.connect(func(k: String) -> void: if k in ["dark", "mist", "horde", "giant", "stalker"]: st.danger = maxf(st.danger, .5))
 	events.ended.connect(func(k: String, ok: bool, pay: int) -> void:
 		if mode != DRIVE: return
 		if ok:
 			if pay > 0: money(pay); ui.toast("%s  +%d" % [I18n.t("ok_" + k), roundi(pay * level()[3])], 2.6); sound.here("buy", .8)
-			if k == "drop": repair(.4); weapons.ammo = weapons.mag; weapons.reload = 0
-		elif k in ["drop", "rescue"]: ui.toast(I18n.t("no_" + k), 2.6))
+			if k in ["drop", "army"]: repair(.4 if k == "drop" else .25); weapons.ammo = weapons.mag; weapons.reload = 0
+		elif k in ["drop", "rescue", "army", "stalker"]: ui.toast(I18n.t("no_" + k), 2.6))
 	crowd.scream.connect(func(a: Crowd.Agent, caught: bool) -> void: sound.play("manScream" if a.male else "womanScream", a.x, a.z, 1.15 if caught else .85, {gap = .35, rate = .9 + a.seed01 * .22}))
 	crowd.groan.connect(func(a: Crowd.Agent, attack: bool) -> void: sound.play("zombieAttack" if attack else "zombie", a.x, a.z, .95 if attack else .75, {gap = .25, rate = .82 + a.seed01 * .4}))
 	crowd.claw.connect(func(a: Crowd.Agent) -> void: sound.play("metal", a.x, a.z, .4, {rate = .6 + randf() * .2}); hurt(4.0 if a.brute else 1.5); shake(.7 if a.brute else .2); car.dent(a.x, a.z, .8, .05 if a.brute else .01))
-	crowd.step.connect(func(a: Crowd.Agent) -> void: sound.play("step", a.x, a.z, .55, {gap = .07, max = 24}))
+	crowd.step.connect(func(a: Crowd.Agent) -> void:
+		if a.brute: sound.play("stomp", a.x, a.z, 1.5, {gap = .1, max = 60}); shake(.22 * clampf(1 - Vector2(a.x - car.x, a.z - car.z).length() / 24, 0, 1))
+		else: sound.play("step", a.x, a.z, .55, {gap = .07, max = 24}))
 	crowd.turned.connect(func(a: Crowd.Agent) -> void: sound.play("zombieAttack", a.x, a.z, .9))
 	fx.thunder.connect(func(d: float, near: float) -> void: sound.later(d, func() -> void: sound._last.erase("thunder"); sound.here("thunder", .35 + near * .65, .85 + randf() * .25, "Amb")))
 
@@ -143,7 +149,7 @@ func money(n: int) -> void:
 
 func _kill(a: Crowd.Agent, pay: int) -> void:
 	st.kills += 1; st.score += 25 * level()[3]; events.felled(a)
-	if a.brute: money(Save.PAY.giant); ui.toast("%s  +%d" % [I18n.t("ok_giant"), roundi(Save.PAY.giant * level()[3])], 2.6)
+	if a.brute: var pay_: int = Save.PAY.stalker if a.stalk else Save.PAY.giant; money(pay_); ui.toast("%s  +%d" % [I18n.t("ok_stalker" if a.stalk else "ok_giant"), roundi(pay_ * level()[3])], 2.6)
 	else: money(pay + (Save.PAY.runner if a.runner else 0))
 
 func repair(share: float) -> void:
@@ -272,7 +278,7 @@ func _faraway() -> void:
 	else: sound.play("glass" if k < .75 else "womanScream" if randf() < .5 else "manScream", x, z, 2.2, o)
 
 func _draw(dt: float) -> void:
-	_time += dt; _camera(dt); var f := -cam.basis.z; var d := Vector2(f.x, f.z).normalized(); crowd.cam = cam.position; crowd.cam_dir = d; props.cam = cam.position; props.cam_dir = d; crowd.pose(); fx.tick(dt, cam.position, city.blocks); video.flash(fx.flash); st.hurt = maxf(0, st.hurt - dt * .9)
+	_time += dt; _camera(dt); var f := -cam.basis.z; var d := Vector2(f.x, f.z).normalized(); crowd.cam = cam.position; crowd.cam_dir = d; props.cam = cam.position; props.cam_dir = d; crowd.pose(); events.acts.dress(); fx.tick(dt, cam.position, city.blocks); video.flash(fx.flash); st.hurt = maxf(0, st.hurt - dt * .9)
 	car.lights(((.5 if sin(_time * 31) > .3 else .1) if _over_t > 1 else .0) if mode == OVER else 1.0); car.mat.set_shader_parameter("blood", _blood); car.mat.set_shader_parameter("damage", 1 - st.hp / st.max)
 
 var _lean := 0.0; var _spy: Variant = null; var _stay := false ## for test pictures: the head stays turned
