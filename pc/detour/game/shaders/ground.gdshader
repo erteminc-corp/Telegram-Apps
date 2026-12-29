@@ -32,7 +32,7 @@ void fragment() {
 	nn = mix(nn * mix(1., .55, wet), rip, pud);
 	NORMAL_MAP = vec3(nn * .5 + .5, 1.);
 	NORMAL_MAP_DEPTH = 1.;
-	ROUGHNESS = mix(mix(n.b, .26 + .2 * (1. - g.g), wet), .03, pud);
+	ROUGHNESS = mix(mix(n.b, .26 + .2 * (1. - g.g), wet), .07, pud);
 	SPECULAR = .5;
 	AO = mix(n.a, 1., pud);
 }

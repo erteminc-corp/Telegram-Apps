@@ -71,7 +71,7 @@ func setup(noise: Texture2D) -> void:
 	_lp.resize(LEAVES); _lv.resize(LEAVES); _lr.resize(LEAVES); _lw.resize(LEAVES); _ls.resize(LEAVES); _la.resize(LEAVES); _lp.fill(Vector3(0, -99, 0))
 	for i in LEAVES: var paper := i % 9 == 0; _ls[i] = .2 + randf() * .08 if paper else .075 + randf() * .06; _leaf.set_instance_color(i, Color(.62, .6, .55) if paper else [Color(.42, .2, .05), Color(.5, .3, .07), Color(.3, .13, .04), Color(.45, .38, .1), Color(.24, .17, .08)][randi() % 5]); _leaf.set_instance_transform(i, Transform3D(Basis(), Vector3(0, -99, 0)))
 	for i in 10:
-		var l := SpotLight3D.new(); l.rotation.x = -PI / 2; l.light_color = Color(1, .60, .28); l.spot_range = 15; l.spot_angle = 68; l.spot_attenuation = .9; l.spot_angle_attenuation = .7; l.shadow_bias = .06; l.shadow_normal_bias = 1.5; l.light_size = .12; l.light_volumetric_fog_energy = 1.6; l.visible = false; add_child(l); lamp_lights.append(l)
+		var l := SpotLight3D.new(); l.rotation.x = -PI / 2; l.light_color = Color(1, .60, .28); l.spot_range = 15; l.spot_angle = 68; l.spot_attenuation = .9; l.spot_angle_attenuation = .7; l.shadow_bias = .06; l.shadow_normal_bias = 1.5; l.light_size = .12; l.light_specular = .12; l.light_volumetric_fog_energy = 1.6; l.visible = false; add_child(l); lamp_lights.append(l)
 
 static func _arc(s: PackedVector2Array, cx: float, cy: float, r: float) -> void:
 	for i in 13: var a := PI - PI * i / 12; s.append(Vector2(cx + cos(a) * r, cy + sin(a) * r))
