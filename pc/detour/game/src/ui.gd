@@ -11,6 +11,7 @@ signal restart
 signal sound(name: String)
 signal refit(car: String) ## the garage shows or changed a car
 signal story_done
+var note := 0 ## the paper that was just found
 
 const INK := Color(.93, .92, .88)
 const DIM := Color(.62, .63, .64)
@@ -110,6 +111,8 @@ func go(name: String) -> void:
 		_panel.queue_free(); _panel = null
 	screen = name; _binding = null
 	if name == "": return
+	if name in ["note", "notes"]:
+		var p := Notes.Paper.new(self, note if name == "note" else -1); _panel = p; p.closed.connect(resume.emit); root.add_child(_panel); root.move_child(_panel, _veil.get_index()); return
 	if name in ["garage", "story"]:
 		var full: Control = Garage.new(self) if name == "garage" else Story.new(self); _panel = full; root.add_child(_panel); root.move_child(_panel, _veil.get_index())
 		if full is Story: full.finished.connect(story_done.emit)
@@ -119,7 +122,7 @@ func go(name: String) -> void:
 	if name in ["menu", "pause", "over"]:
 		_panel.add_child(box); box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT); box.grow_vertical = Control.GROW_DIRECTION_BOTH; box.offset_left = 110; var title := Label.new(); title.text = I18n.t({menu = "name", pause = "pause", over = "over"}[name]); title.add_theme_font_size_override("font_size", 124 if name == "menu" else 72); title.add_theme_constant_override("margin_left", 18); box.add_child(title); var sub := Label.new(); sub.add_theme_color_override("font_color", DIM); sub.add_theme_font_size_override("font_size", 26); box.add_child(sub); var gap := Control.new(); gap.custom_minimum_size.y = 34; box.add_child(gap)
 		if name == "menu":
-			sub.text = I18n.t("tag"); var list := [["play", start.emit], ["garage", go.bind("garage")], ["story", go.bind("story")], ["settings", settings.bind("menu")], ["credits", go.bind("credits")], ["exit", exit.emit]]
+			sub.text = I18n.t("tag"); var list := [["play", start.emit], ["garage", go.bind("garage")], ["story", go.bind("story")], ["notes", go.bind("notes")], ["settings", settings.bind("menu")], ["credits", go.bind("credits")], ["exit", exit.emit]]
 			for q: Array in list: box.add_child(_button(I18n.t(q[0]), q[1]))
 			var coins := HBoxContainer.new(); var c := Label.new(); c.text = str(Save.v.coins); c.add_theme_font_size_override("font_size", 34); var nut := Control.new(); nut.custom_minimum_size = Vector2(40, 40); nut.draw.connect(func() -> void: Gauges.nut(nut, Vector2(16, 27), 14)); coins.add_child(nut); coins.add_child(c); _panel.add_child(coins); coins.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT); coins.grow_horizontal = Control.GROW_DIRECTION_BEGIN; coins.position += Vector2(-60, 40)
 			if Conf.v.best > 0: var b := Label.new(); b.text = "%s  %d" % [I18n.t("best"), Conf.v.best]; b.add_theme_color_override("font_color", AMBER); _panel.add_child(b); _label(b, 26, AMBER, Control.PRESET_TOP_RIGHT, Vector2(-60, 98))
@@ -148,7 +151,8 @@ func back() -> void:
 	sound.emit("ui_back")
 	match screen:
 		"settings": Conf.write(); go(_back)
-		"credits", "garage": go("menu"); refit.emit(Save.v.car)
+		"note": resume.emit()
+		"credits", "garage", "notes": go("menu"); refit.emit(Save.v.car)
 		"pause": resume.emit()
 
 func _changed(k: String) -> void:

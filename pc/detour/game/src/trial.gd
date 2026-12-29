@@ -51,7 +51,7 @@ func _look(g: Node, dir: String, names: PackedStringArray) -> void:
 	Save.v.guns = ["gun", "rocket", "blades"]; Save.v.cars = ["jeep", "saloon", "apc"]; Save.v.coins = 4320; Save.v.story = true; Conf.v.weather = OS.get_environment("SKY") if OS.has_environment("SKY") else Conf.v.weather
 	for full in names:
 		var q := full.split("/"); var n := q[0]; var id := q[1] if q.size() > 1 else "jeep"; Save.v.car = id; g.mode = 0
-		if n in ["garage", "story", "menu"]:
+		if n in ["garage", "story", "menu", "notes"]:
 			g.reset(); await _settle(g); g.refit(id); g.ui.go(n); await _frames(g, 20, 0)
 			if n == "garage": g.ui._panel.open(int(q[2]) if q.size() > 2 else 0)
 			if q.size() > 3: # beaten up, to see the dents
@@ -77,6 +77,19 @@ func _look(g: Node, dir: String, names: PackedStringArray) -> void:
 			var b := t.block(best.x, best.y); x = b.x - 3.5; z = t.z_street(best.y); yaw = PI / 2; g._spy = [Vector3(b.x - 4.5, 4.6, b.y - 5.5), Vector3((b.x + b.z) / 2 + 2, 2.4, (b.y + b.w) / 2 - 4)]; gas = 0
 			for it: Array in t.plan(best.x, best.y).items: if it[0] in [&"police", &"canopy"]: var fr := Lots.at(it[1], it[2], it[3]); var far_: float = it[5] / 2 + 13 if it[0] == &"police" else 11.0; g._spy = [fr.at(-6, 2.6, far_), fr.at(0, 4.5 if it[0] == &"police" else 2.6, 0)]
 			g.car.reset(x, z); g.car.yaw = yaw; g._wait = 1; await _settle(g); g._intro = 0; g.auto = [0.0, 0.0, 0.0]; await _frames(g, 40, 4); print(full, best); await _save(g, dir, full.replace("/", "_")); g._spy = null; continue
+		if n == "note": # note/<car>/<n>, or the case in the street when n is left out; zh/es/en last
+			if q.size() > 3: I18n.use(q[3])
+			Save.v.notes = [0, 1, 2, 4, 6]
+			if q.size() > 2: g.ui.note = int(q[2]); g.mode = 2; Save.v.notes = range(8); g.ui.go("note"); await _frames(g, 40, 4)
+			else:
+				g.notes._wait = 0; g.auto = [0.0, 0.0, 0.0]
+				while g.notes.at == Vector3.INF: await _frames(g, 5, 0)
+				g._spy = [g.notes.at + Vector3(2.0, 1.4, 2.2), g.notes.at + Vector3(0, .2, 0)]; await _frames(g, 5, 4)
+			await _save(g, dir, full.replace("/", "_")); g._spy = null; I18n.use("uk"); g.mode = 0; continue
+		if n == "sheet": # the nearest police tape
+			var far := 1e9
+			for b: Props.Body in g.props.bodies: if b.type == &"shroud": var d := Vector2(b.pos.x - x, b.pos.z - z).length(); if d < far: far = d; g._spy = [b.pos + Vector3(2.4, 1.5, -3.6), b.pos + Vector3(0, 0, .3)]
+			await _frames(g, 30, 4); print(full, " ", far); await _save(g, dir, full.replace("/", "_")); g._spy = null; continue
 		if n == "act": # act/<car>/<event or shock>/<frames>: seen from close by
 			var k := q[2]; var wait_ := int(q[3]) if q.size() > 3 else 150; g.events.reset(); g.auto = [0.0, 0.0, 0.0]; Save.v.guns = []; g.refit(id)
 			if k in ["fall", "drop", "window", "wild"]:
@@ -116,6 +129,13 @@ func sim(g: Node, dir: String) -> void:
 	for i in 3:
 		for k in 3: g.ui._panel.open(k); await _ticks(g, 2)
 		g.ui._panel.turn(1); await _ticks(g, 3)
+	if OS.has_environment("MIX"): # records the whole mix in real time: driving, then the same with the gun firing
+		Engine.max_fps = 60; g.start(); g.auto = [0.0, .7, 0.0]; var rec := AudioEffectRecord.new(); AudioServer.add_bus_effect(0, rec)
+		for part in 2:
+			rec.set_recording_active(true); var t := 0.0; var shot := 0.0
+			while t < 6: g.weapons.reload = 9; await g.get_tree().process_frame; var d := g.get_process_delta_time(); t += d; shot -= d; if part == 1 and shot < 0: shot = .1; g.sound.gun()
+			rec.set_recording_active(false); rec.get_recording().save_to_wav("/tmp/mix%d.wav" % part)
+		g.get_tree().quit(); return
 	if OS.has_environment("ECON"): await _economy(g); g.get_tree().quit(); return
 	Save.v.coins = 99999; Save.v.guns = ["gun", "rocket", "blades"]; Save.v.cars = ["jeep", "saloon", "apc"]
 	for id: String in ["jeep", "saloon", "apc"]:

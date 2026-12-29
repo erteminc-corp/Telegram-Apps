@@ -21,14 +21,14 @@ func _mat(shader: String, params := {}) -> ShaderMaterial:
 
 func _ready() -> void:
 	get_viewport().disable_3d = true; Conf.read(); Save.read(); I18n.use(Conf.v.lang); get_tree().auto_accept_quit = false; process_mode = Node.PROCESS_MODE_ALWAYS; var noise := _tex("noise"); add_child(video); video.setup(noise); add_child(ui); ui.setup(video); video.apply_window(); get_window().size_changed.connect(_scale); _scale(); ui.veil(1, I18n.t("loading")); await get_tree().process_frame; await get_tree().process_frame
-	var mats := {shadow = _mat("shadow"), glass = _mat("glass", {noise_tex = noise}), detail = _mat("detail", {noise_tex = noise}), sign = _mat("sign", {noise_tex = noise, atlas = _tex("signs")}), paint = _mat("paint", {noise_tex = noise}), paving = _mat("ground", {noise_tex = noise, tex_c = _tex("paving_c"), tex_n = _tex("paving_n"), tile = 3.0, puddles = .55, base = Vector3(.62, .62, .62), tinted = true})}
+	var mats := {shadow = _mat("shadow"), glass = _mat("glass", {noise_tex = noise}), detail = _mat("detail", {noise_tex = noise}), sign = _mat("sign", {noise_tex = noise, atlas = _tex("signs")}), marks = _mat("marks", {noise_tex = noise, atlas = _tex("marks")}), paint = _mat("paint", {noise_tex = noise}), paving = _mat("ground", {noise_tex = noise, tex_c = _tex("paving_c"), tex_n = _tex("paving_n"), tile = 3.0, puddles = .55, base = Vector3(.62, .62, .62), tinted = true})}
 	mats.metal = mats.detail; mats.road = _mat("ground", {noise_tex = noise, tex_c = _tex("asphalt_c"), tex_n = _tex("asphalt_n"), tile = 2.6, base = Vector3(.50, .50, .51)})
 	mats.earth = _mat("ground", {noise_tex = noise, tex_c = _tex("asphalt_c"), tex_n = _tex("asphalt_n"), tile = 1.7, base = Vector3(2.6, 2.6, 2.6), puddles = .7, tinted = true}); mats.cobble = _mat("ground", {noise_tex = noise, tex_c = _tex("paving_c"), tex_n = _tex("paving_n"), tile = 1.25, puddles = .9, base = Vector3(.40, .39, .38)})
 	for k: String in ["brick", "plaster", "concrete"]: mats[k] = _mat("wall", {noise_tex = noise, tex_c = _tex(k + "_c"), tex_n = _tex(k + "_n")})
 	city.setup(mats); add_child(city); add_child(car)
 	var folk := Models.people(load("res://shaders/people.gdshader"), noise); car.driver.setup(folk[0]); car.setup(noise, _tex("beam")); crowd.setup(folk); add_child(crowd); props.setup(noise); props.fx = fx; add_child(props); fx.sky = video.sky_mat; fx.setup(noise, _tex("blood")); add_child(fx); add_child(sound); sound.setup(); cam.near = .1; cam.far = 400; add_child(cam); cam.make_current()
 	for i in 2: var l := SpotLight3D.new(); l.light_color = [Color(1, .90, .78), Color(.55, .75, 1)][i]; l.light_energy = [16, 12][i]; l.light_specular = 0; l.spot_range = 16; l.spot_angle = 42; l.shadow_enabled = i == 0; l.shadow_bias = .10; l.shadow_normal_bias = 3.0; l.light_volumetric_fog_energy = .2; l.visible = false; add_child(l); _show.append(l)
-	weapons.crowd = crowd; weapons.fx = fx; weapons.sound = sound; weapons.setup(self); add_child(events); events.crowd = crowd; events.props = props; events.fx = fx; events.sound = sound; events.video = video; events.car = car; events.setup(); refit(Save.v.car)
+	weapons.crowd = crowd; weapons.fx = fx; weapons.sound = sound; weapons.setup(self); add_child(events); events.crowd = crowd; events.props = props; events.fx = fx; events.sound = sound; events.video = video; events.car = car; events.setup(); notes.car = car; notes.crowd = crowd; notes.setup(); add_child(notes); refit(Save.v.car)
 	_wire(); _actions(); reset(); sound.volumes(); video.apply(city, crowd, props, fx, car); fx.weather = Conf.v.weather
 	if OS.is_debug_build(): print("set up ", Time.get_ticks_msec())
 	while not city.near_ready(): city.tick(1, car.x, car.z, 0, 0); ui.veil(1, "%s  %d%%" % [I18n.t("loading"), int(city.progress() * 100)]); await get_tree().process_frame
@@ -117,6 +117,8 @@ func _wire() -> void:
 		if a.brute: sound.play("stomp", a.x, a.z, 1.5, {gap = .1, max = 60}); shake(.22 * clampf(1 - Vector2(a.x - car.x, a.z - car.z).length() / 24, 0, 1))
 		else: sound.play("step", a.x, a.z, .55, {gap = .07, max = 24}))
 	crowd.turned.connect(func(a: Crowd.Agent) -> void: sound.play("zombieAttack", a.x, a.z, .9))
+	notes.near.connect(func() -> void: ui.toast(I18n.t("note_near"), 2.6))
+	notes.found.connect(func(n: int) -> void: Save.v.notes.append(n); money(40); Save.write(); mode = PAUSE; ui.stats = {score = int(st.score)}; ui.note = n; ui.go("note"))
 	fx.thunder.connect(func(d: float, near: float) -> void: sound.later(d, func() -> void: sound._last.erase("thunder"); sound.here("thunder", .35 + near * .65, .85 + randf() * .25, "Amb")))
 
 func _setting(k: String) -> void:
@@ -128,7 +130,7 @@ func _setting(k: String) -> void:
 		elif k == "sfx": sound.here("crash", .4)
 	elif k == "weather": fx.weather = Conf.v.weather
 	elif k in ["preset", "up", "quality", "sharp", "scale", "aa", "fg", "mult", "latency", "shadow", "gi", "ao", "ssr", "fog", "far", "crowd", "parts", "detail", "tex", "bloom", "bright"]: video.apply(city, crowd, props, fx, car)
-	elif k == "blood": crowd.gore = Conf.v.blood; if not Conf.v.blood: _blood = 0
+	elif k == "blood": crowd.gore = Conf.v.blood; RenderingServer.global_shader_parameter_set(&"g_gore", 1.0 if Conf.v.blood else 0.0); if not Conf.v.blood: _blood = 0
 
 func rumble(k: float, sec: float) -> void:
 	if _pad and Conf.v.vib > 0:
@@ -141,7 +143,7 @@ func hurt(v: float) -> void:
 
 ## Puts together the car the player drives, or the one on display in the garage.
 func refit(which: String) -> void:
-	car.use(which); car.stats(Save.ups(which)); car.look(Save.look(which)); crowd.gore = Conf.v.blood; weapons.fit(car); st.max = Car.max_hp(which, Save.armour(which)); st.hp = st.max; video.shadows(car)
+	car.use(which); car.stats(Save.ups(which)); car.look(Save.look(which)); crowd.gore = Conf.v.blood; RenderingServer.global_shader_parameter_set(&"g_gore", 1.0 if Conf.v.blood else 0.0); weapons.fit(car); st.max = Car.max_hp(which, Save.armour(which)); st.hp = st.max; video.shadows(car)
 
 func money(n: int) -> void:
 	n = roundi(n * level()[3]); Save.earn(n); st.gain = maxi(0, st.gain + n)
@@ -161,8 +163,8 @@ func _explode(p: Vector3, r: float, harm: bool) -> void:
 
 func reset() -> void:
 	var full := Car.max_hp(Save.v.car, Save.armour(Save.v.car)); st = {max = full, gain = 0, hp = full, score = 0.0, dist = 0.0, kills = 0, civ = 0, t = 0.0, hurt = 0.0, safe = 0.0, shake = 0.0, far = 9.0, beat = 0.0, danger = 0.0, crow = 20.0}; city.restart(randi() % 1000000); var t := city.town
-	for o: Variant in [car, crowd, props, fx, sound, weapons, events]: o.town = t
-	events.reset(); weapons.reset(); car.health = 1; _look = Vector2.ZERO; props.clear(); crowd.clear(); fx.clear(); car.reset(t.x_street(0, 0), t.z_street(0) + 24); car.x = t.collide(Vector2(car.x, car.z), 1.2).x; _blood = 0; crowd.heat = level()[2]; _cam_ready = false; _wait = 1; _ver = -1
+	for o: Variant in [car, crowd, props, fx, sound, weapons, events, notes]: o.town = t
+	events.reset(); notes.reset(); weapons.reset(); car.health = 1; _look = Vector2.ZERO; props.clear(); crowd.clear(); fx.clear(); car.reset(t.x_street(0, 0), t.z_street(0) + 24); car.x = t.collide(Vector2(car.x, car.z), 1.2).x; _blood = 0; crowd.heat = level()[2]; _cam_ready = false; _wait = 1; _ver = -1
 
 func start() -> void:
 	if not Save.v.story and OS.get_cmdline_user_args().is_empty(): _tale = "start"; ui.go("story"); return
@@ -211,6 +213,7 @@ func _stick(a: int) -> float:
 	for i in Input.get_connected_joypads(): var q := Input.get_joy_axis(i, a); if absf(q) > absf(v): v = q
 	var d: float = Conf.v.dead / 100.0 if a == JOY_AXIS_LEFT_X else .04; return 0.0 if absf(v) <= d else signf(v) * (absf(v) - d) / (1 - d)
 
+var notes := Notes.new()
 var _trial := Trial.new() ## kept here: a freed object would drop its coroutine
 var auto: Variant = null ## steering for the trial runs: [steer, gas, brake]
 func _read() -> Array:
@@ -243,7 +246,7 @@ func _step(dt: float) -> void:
 	if mode != MENU: st.t += dt
 	city.tick(dt, car.x, car.z, car.vx * 1.5, car.vz * 1.5)
 	if city.version != _ver: _ver = city.version; props.sync(city.blocks, car.x, car.z)
-	props.tick(dt, car, fx.wind); crowd.wrecks = props.wrecks; crowd.horn = live and Input.is_action_pressed("g_horn"); crowd.tick(dt, car, mode != MENU); crowd.populate(car, 40, 1); weapons.tick(dt, live); events.tick(dt, live)
+	props.tick(dt, car, fx.wind); crowd.wrecks = props.wrecks; crowd.horn = live and Input.is_action_pressed("g_horn"); crowd.tick(dt, car, mode != MENU); crowd.populate(car, 40, 1); weapons.tick(dt, live); events.tick(dt, live); notes.tick(dt, live)
 	if live:
 		var d := Vector2(car.x - ox, car.z - oz).length()
 		if d < 3:

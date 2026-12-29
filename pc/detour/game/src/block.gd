@@ -50,7 +50,7 @@ var ready := false
 
 var r: U.Rng
 var brick := Geo.new(); var plaster := Geo.new(); var concrete := Geo.new()
-var detail := Geo.new(); var metal := Geo.new(); var glass := Geo.new(); var sign := Geo.new(); var paving := Geo.new(); var paint := Geo.new(); var earth := Geo.new(); var shadow := Geo.new(); var road := Geo.new()
+var detail := Geo.new(); var metal := Geo.new(); var glass := Geo.new(); var sign := Geo.new(); var paving := Geo.new(); var paint := Geo.new(); var earth := Geo.new(); var shadow := Geo.new(); var road := Geo.new(); var marks := Geo.new()
 
 func _init(ii: int, jj: int) -> void:
 	i = ii; j = jj
@@ -148,6 +148,8 @@ func _facade(f: Geo.Frame, w: float, floors: int, wall: Geo, tint: Color, trim: 
 	elif t < (.12 if tower else .46) and w > 5.5: _shop(f, w)
 	elif t < .62 and w > 5.0:
 		var u0 := w / 2 - 1.5; var u1 := w / 2 + 1.5; strip.call(0.0, u0, 0.0, GF); strip.call(u1, w, 0.0, GF); strip.call(u0, u1, 2.9, GF); _shutter(f, u0, u1, 2.6)
+		if r.next() < .55: _tag(f, w / 2, .25, 2.2, 10 if r.next() < .6 else 11, -.112, .8)
+		elif r.next() < .5: _tag(f, w / 2, .1, 1.9, 9 if r.next() < .5 else 8, -.112)
 		if u0 > 1.4: _vent(f, u0 - .75, 1.9, h)
 	else:
 		var n := maxi(1, int(w / bay)); var bw := w / n; var d := int(r.next() * n)
@@ -158,9 +160,14 @@ func _facade(f: Geo.Frame, w: float, floors: int, wall: Geo, tint: Color, trim: 
 				f.face(detail, u0, u1, 0, 2.45, -.28, dc); wall.quad(f.at(u0, 0, 0), f.at(u0, 0, -.28), f.at(u0, 2.45, -.28), f.at(u0, 2.45, 0), f.ax, Vector4(0, 0, .1, 1), mul(tint, .45)); wall.quad(f.at(u1, 0, -.28), f.at(u1, 0, 0), f.at(u1, 2.45, 0), f.at(u1, 2.45, -.28), -f.ax, Vector4(0, 0, .1, 1), mul(tint, .45))
 				for y0: float in [.2, 1.2]: f.box(detail, u0 + .1, u1 - .1, y0, y0 + .8, -.28, -.25, mul(dc, 1.3), false)
 				f.box(detail, u0 - .15, u1 + .15, 0, .14, -.28, .35, Color(.35, .35, .34)); f.box(detail, u0 - .25, u1 + .25, 2.55, 2.67, 0, .7, Color(.3, .3, .3)); f.box(metal, u1 - .2, u1 - .16, 1.0, 1.12, -.25, -.19, Color(.5, .45, .3, 1))
+				if r.next() < .30: _tag(f, m, .75, 1.0, 14, -.24, .8)
+				elif r.next() < .25: _tag(f, m, .85, 1.0, 9, -.24)
 				if r.next() < .7: f.box(sign, m - .12, m + .12, 2.42, 2.52, .1, .2, Color(1.6, .9, .4, 0)) # light over the door
 			else:
-				var u0 := m - ww / 2; var u1 := m + ww / 2; strip.call(a, u0, 0.0, GF); strip.call(u1, a + bw, 0.0, GF); strip.call(u0, u1, 0.0, 1.15); strip.call(u0, u1, 2.85, GF); _window(wall, f, u0, u1, 1.15, 2.85, tint, h, trim, 1, _pane())
+				var u0 := m - ww / 2; var u1 := m + ww / 2; var free := (bw - ww) / 2
+				if free > .5 and r.next() < .34: _tag(f, a + free * .5, 1.05, minf(1.0, free * 1.4), 12 if r.next() < .55 else 13)
+				if r.next() < .10: _tag(f, a + free * .5, .35, 1.6, 8)
+				strip.call(a, u0, 0.0, GF); strip.call(u1, a + bw, 0.0, GF); strip.call(u0, u1, 0.0, 1.15); strip.call(u0, u1, 2.85, GF); _window(wall, f, u0, u1, 1.15, 2.85, tint, h, trim, 1, _pane())
 				var u := u0 + .12
 				while u < u1: f.box(metal, u, u + .018, 1.12, 2.88, .03, .05, BAR, false); u += .15
 				f.box(metal, u0 - .03, u1 + .03, 2.0, 2.03, .025, .055, BAR)
@@ -237,6 +244,27 @@ func _manhole(x: float, z: float) -> void:
 func _spawn(to: Array[Spawn], x: float, z: float, type: StringName, yaw: float) -> void:
 	if type != &"kit" and not town.open(x, z): return
 	var s := Spawn.new(); s.x = x; s.z = z; s.type = type; s.yaw = yaw; s.seed01 = r.next(); to.append(s)
+
+## A picture from the atlas on the ground; long ones take two cells.
+func _mark(x: float, z: float, y: float, size: float, a: float, cell: int, long := false) -> void:
+	var u := Vector3(cos(a), 0, sin(a)) * size * (1.0 if long else .5) * (1.6 if long else 1.0); var v := Vector3(-sin(a), 0, cos(a)) * size * .5 * (1.6 if long else 1.0); var c := Vector3(x, y, z); var blood := 1.0 if cell < 10 else 0.0; var e := .004; var u0 := (cell % 4) / 4.0; var v0 := (cell >> 2) / 4.0
+	marks.quad(c - u + v, c + u + v, c + u - v, c - u - v, Vector3.UP, Vector4(u0 + e, v0 + .25 - e, u0 + (.5 if long else .25) - e, v0 + e), Color(1, blood, 0))
+
+## The same on a wall: middle, height of the lower edge, size.
+func _tag(f: Geo.Frame, u: float, y: float, size: float, cell: int, d := .014, k := 1.0) -> void:
+	var u0 := (cell % 4) / 4.0; var v0 := (cell >> 2) / 4.0; const E := .003
+	marks.quad(f.at(u - size / 2, y, d), f.at(u + size / 2, y, d), f.at(u + size / 2, y + size, d), f.at(u - size / 2, y + size, d), f.nz, Vector4(u0 + E, v0 + .25 - E, u0 + .25 - E, v0 + E), Color(k, 1.0 if cell < 10 else 0.0, 0))
+
+## Bodies under sheets on the pavement, with police tape round them.
+func _scene(x: float, z: float, n: int) -> void:
+	const Y := Town.CURB; var w := 1.0 + n * 1.0; var f := Geo.Frame.new(x, z + .1, 1, 0, 0, 1)
+	for k in n: _spawn(spawns, x + .9 + k * 1.0, z + 1.05, &"shroud", PI * int(r.next() < .5) + (r.next() - .5) * .2); _mark(x + .9 + k * 1.0, z + 1.0, Y + .016, 1.2 + r.next() * .5, r.next() * TAU, r.range_i(2))
+	for u: float in [0.0, w]: for d: float in [.0, 1.95]: f.pipe(metal, Vector3(u, Y, d), Vector3(u, Y + .95, d), .018, Color(.25, .25, .26, 0), 5); f.pipe(detail, Vector3(u, Y, d), Vector3(u, Y + .04, d), .14, Color(.06, .06, .06), 8)
+	for q: Array in [[0.0, .0, w, .0], [0.0, 1.95, w, 1.95], [0.0, .0, 0.0, 1.95], [w, .0, w, 1.95]]:
+		var a := f.at(q[0], Y + .88, q[1]); var b := f.at(q[2], Y + .88, q[3]); var m := maxi(4, roundi(a.distance_to(b) / .13)); var side := (b - a).normalized().cross(Vector3.UP)
+		for k in m:
+			var p := a.lerp(b, float(k) / m) - Vector3.UP * sin(PI * k / m) * .10; var e := a.lerp(b, float(k + 1) / m) - Vector3.UP * sin(PI * (k + 1) / m) * .10; var c := Color(.62, .46, .03) if k % 2 else Color(.02, .02, .02); var h := Vector3.UP * .07
+			detail.quad(p - h, e - h, e, p, side, Vector4(0, 0, 1, 1), c); detail.quad(e - h, p - h, p, e, -side, Vector4(0, 0, 1, 1), c)
 
 func _lamp(x: float, z: float, dx: float, dz: float, k: Vector4i) -> void:
 	var l := Lamp.new(); l.pos = Vector3(x, 0, z); l.dir = Vector3(dx, 0, dz); l.seed01 = r.next(); l.key = k; lamps.append(l)
@@ -334,15 +362,24 @@ func build(town_seed: int, mats: Dictionary) -> void:
 		if r.next() < .5: _kit(o.x + lx * (.1 + r.next() * .8), zc + side * (hz - .5 - r.next()), 0)
 		else: _kit(xc + side * (hx - .5 - r.next() * .6), o.y + lz * (.15 + r.next() * .7), 0)
 	if town.crossing(i, j) != Town.NONE: _kit(i * Town.COL + (r.next() - .5) * 8, zc + (r.next() - .5) * 3, Town.H if town.crossing(i, j) == Town.OVER else -Town.H)
+	# what is left of the evening: blood, drag marks, papers, a body under a sheet behind police tape
+	if kick == Vector4.ZERO:
+		for k in 2 + int(r.next() * 3): var long := r.next() < .4; _mark(xc + (r.next() - .5) * hx * 1.5, o.y + lz * r.next(), .010, 1.3 + r.next() * 1.3, r.next() * TAU, (6 if r.next() < .33 else 4) if long else r.range_i(4), long)
+	for k in 3:
+		var px := o.x + lx * r.next()
+		if town.open(px, o.y): _mark(px, o.y + .85, CURB + .014, 1.1 + r.next() * .5, r.next() * TAU, 15 if r.next() < .6 else r.range_i(4), false)
+	if r.next() < .45:
+		var px := o.x + lx * (.15 + r.next() * .6)
+		if town.open(px, o.y) and town.open(px + 3.4, o.y): _scene(px, o.y, 1 + r.range_i(3))
 	# fires in barrels, where people stood until an hour ago
 	if r.next() < .55:
 		var bx := lerpf(o.x + .5, o.z - .5, r.next()); var f := Geo.Frame.new(bx, o.y + .75, 1, 0, 0, 1)
 		if town.open(bx, o.y): f.pipe(detail, Vector3(0, CURB, 0), Vector3(0, CURB + .85, 0), .28, Color(.22, .10, .06), 12); f.pipe(detail, Vector3(0, CURB + .84, 0), Vector3(0, CURB + .88, 0), .30, Color(.10, .06, .05), 12); fires.append(Vector3(bx, CURB + .9, o.y + .75))
 	Lots.solid(detail)
 	body = ArrayMesh.new()
-	for k: StringName in [&"road", &"earth", &"brick", &"plaster", &"concrete", &"glass", &"sign", &"paving", &"paint"]: _surface(body, get(k), mats.cobble if k == &"road" and style == Town.OLD and U.hash4(i, j, 31, town_seed) < .6 else mats[k])
+	for k: StringName in [&"road", &"earth", &"brick", &"plaster", &"concrete", &"glass", &"sign", &"paving", &"paint", &"marks"]: _surface(body, get(k), mats.cobble if k == &"road" and style == Town.OLD and U.hash4(i, j, 31, town_seed) < .6 else mats[k])
 	detail_mesh = ArrayMesh.new(); _surface(detail_mesh, detail, mats.detail); metal_mesh = ArrayMesh.new(); _surface(metal_mesh, metal, mats.metal); shadow_mesh = ArrayMesh.new(); _surface(shadow_mesh, shadow, mats.shadow)
-	brick = null; plaster = null; concrete = null; detail = null; metal = null; glass = null; sign = null; paving = null; paint = null; earth = null; shadow = null; road = null; town = null; ready = true
+	brick = null; plaster = null; concrete = null; detail = null; metal = null; glass = null; sign = null; paving = null; paint = null; earth = null; shadow = null; road = null; marks = null; town = null; ready = true
 
 func _surface(m: ArrayMesh, g: Geo, mat: Material) -> void:
 	if g.x.is_empty(): return

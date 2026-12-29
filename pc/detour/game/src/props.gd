@@ -67,6 +67,7 @@ func setup(noise: Texture2D) -> void:
 	for q in 3: bn.box(1.7, .035, .11, wd, A.call(0, .02, -.14 + q * .13)); bn.box(1.7, .11, .035, wd, A.call(0, .18 + q * .14, -.24 - q * .03, .18))
 	for e: float in [-.7, .7]: bn.box(.05, .42, .42, dk, A.call(e, -.2, -.02)); bn.box(.05, .5, .05, dk, A.call(e, .25, -.27, .18))
 	_kind(&"bench", bn, Vector3(.86, .42, .28), 16, 60, .7); _kind(&"stone", Kit.new().box(.62, .8, .14, Color(.34, .34, .33), A.call(0, -.1, 0)).cyl(.31, .31, .14, Color(.34, .34, .33), A.call(0, .3, 0, PI / 2), 18).box(.8, .12, .3, Color(.28, .28, .27), A.call(0, -.5, 0)).box(.06, .34, .16, Color(.2, .2, .2), A.call(0, .22, 0)).box(.22, .06, .16, Color(.2, .2, .2), A.call(0, .27, 0)), Vector3(.35, .56, .12), 22, 90, .85)
+	_kind(&"shroud", _sheet(), Vector3(.30, .15, .92), 26, 40, .82)
 	_kind(&"box", Kit.new().box(.46, .34, .36, Color(.42, .3, .18), A.call(0, 0, 0)).box(.47, .02, .07, Color(.6, .5, .34), A.call(0, .165, 0)).box(.2, .01, .38, Color(.38, .27, .16), A.call(.3, .2, 0, 0, 0, .5)).box(.2, .01, .38, Color(.38, .27, .16), A.call(-.3, .2, 0, 0, 0, -.6)), Vector3(.23, .17, .18), 1.5, 240, .9)
 	_kind(&"cone", Kit.new().cyl(.03, .15, .5, Color(.8, .2, .04), A.call(0, .04, 0), 18).cyl(.083, .113, .12, Color(.85, .85, .82), A.call(0, .09, 0), 18, false).box(.38, .04, .38, Color(.6, .14, .03), A.call(0, -.23, 0)), Vector3(.19, .25, .19), 2, 80, .55)
 	_kind(&"bottle", Kit.new().cyl(.04, .04, .18, Color(.05, .13, .06), A.call(0, 0, 0), 10).cyl(.014, .036, .1, Color(.05, .13, .06), A.call(0, .13, 0), 10), Vector3(.04, .11, .04), .5, 170, .08)
@@ -90,6 +91,20 @@ func setup(noise: Texture2D) -> void:
 	for i in LEAVES: var paper := i % 9 == 0; _ls[i] = .2 + randf() * .08 if paper else .075 + randf() * .06; _leaf.set_instance_color(i, Color(.62, .6, .55) if paper else [Color(.42, .2, .05), Color(.5, .3, .07), Color(.3, .13, .04), Color(.45, .38, .1), Color(.24, .17, .08)][randi() % 5]); _leaf.set_instance_transform(i, Transform3D(Basis(), Vector3(0, -99, 0)))
 	for i in 10:
 		var l := SpotLight3D.new(); l.rotation.x = -PI / 2; l.light_color = Color(1, .60, .28); l.spot_range = 15; l.spot_angle = 68; l.spot_attenuation = .9; l.spot_angle_attenuation = .7; l.shadow_bias = .06; l.shadow_normal_bias = 1.5; l.light_size = .12; l.light_specular = .01; l.light_volumetric_fog_energy = 1.6; l.visible = false; add_child(l); lamp_lights.append(l)
+
+## A body under a sheet: a cloth that lies over a head, a chest, legs and feet.
+func _sheet() -> Kit:
+	var k := Kit.new(); const NX := 14; const NZ := 34; var h := func(x: float, z: float) -> float:
+		var y := 0.0
+		for q: Array in [[0.0, .74, .125, .15, .24], [0.0, .36, .25, .34, .235], [.27, .30, .08, .36, .13], [-.27, .30, .08, .36, .13], [.10, -.26, .10, .52, .155], [-.10, -.26, .10, .52, .155], [.10, -.78, .07, .09, .25], [-.11, -.77, .07, .09, .24]]:
+			var d := Vector2((x - q[0]) / q[2], (z - q[1]) / q[3]).length(); y = maxf(y, float(q[4]) * (sqrt(1 - d * d) if d < 1 else 0.0)); y = maxf(y, float(q[4]) * exp(-d * d * 1.1) * .80)
+		var e := maxf(absf(x) / .40, absf(z) / .98); return y * smoothstep(1.02, .72, e) + sin(x * 21 + z * 5 + sin(z * 9) * 2) * .010 * smoothstep(1.0, .6, e) + sin(z * 31 + x * 13) * .006 - .15
+	for a in NZ + 1:
+		for b in NX + 1:
+			var x := lerpf(-.42, .42, float(b) / NX); var z := lerpf(-1.0, 1.0, float(a) / NZ); var e := .012; k.p.append(Vector3(x + sin(z * 7) * .015, h.call(x, z), z + sin(x * 11) * .02)); k.n.append(Vector3(h.call(x - e, z) - h.call(x + e, z), 2 * e, h.call(x, z - e) - h.call(x, z + e)).normalized()); k.u.append(Vector2.ZERO)
+			var s := smoothstep(.26, .05, Vector2(x + .04, (z - .60) * .8).length() + sin(x * 40) * .015 + sin(z * 33) * .015) + smoothstep(.17, .05, Vector2(x - .10, z - .15).length() + sin(z * 40) * .014); k.c.append(Color(.50, .49, .45).lerp(Color(.16, .012, .008), minf(1, s)))
+	for a in NZ: for b in NX: var o := a * (NX + 1) + b; k.x.append_array([o, o + 1, o + NX + 1, o + 1, o + NX + 2, o + NX + 1])
+	return k
 
 static func _arc(s: PackedVector2Array, cx: float, cy: float, r: float) -> void:
 	for i in 13: var a := PI - PI * i / 12; s.append(Vector2(cx + cos(a) * r, cy + sin(a) * r))

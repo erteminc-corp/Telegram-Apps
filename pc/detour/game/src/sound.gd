@@ -38,11 +38,13 @@ func _loop(n: String) -> AudioStream:
 	var s: AudioStreamOggVorbis = _load(n); s.loop = true; return s
 
 func setup() -> void:
-	_limit = AudioEffectCompressor.new(); _limit.threshold = -10; _limit.ratio = 3; _limit.attack_us = 4000; _limit.release_ms = 220; var hard := AudioEffectHardLimiter.new(); hard.ceiling_db = -.6; AudioServer.add_bus_effect(0, _limit); AudioServer.add_bus_effect(0, hard)
+	_limit = AudioEffectCompressor.new(); _limit.threshold = -8; _limit.ratio = 1.15; _limit.attack_us = 4000; _limit.release_ms = 220; var hard := AudioEffectHardLimiter.new(); hard.ceiling_db = -.6; AudioServer.add_bus_effect(0, _limit); AudioServer.add_bus_effect(0, hard)
 	_muffle = _low(20000); _danger_low = _low(1800); _bus("Game", "Master", [_muffle]); _bus("Music", "Master", [_danger_low]); _bus("Ui", "Master"); _bus("Sfx", "Game"); _bus("Voice", "Game"); _bus("Amb", "Game")
 	var eq := AudioEffectEQ6.new()
 	for q: Array in [[0, -6], [1, 5], [2, 3], [3, 2], [4, 1], [5, -2]]: eq.set_band_gain_db(q[0], q[1])
-	_bus("Motor", "Sfx", [eq]); _bus("Gun", "Sfx", [_street(.12)]); _bus("Score", "Music")
+	var bite := AudioEffectEQ6.new() # less rumble, more crack: that is what small speakers and laptops can play
+	for q: Array in [[0, -8], [1, -4], [2, 1], [3, 5], [4, 7], [5, 5]]: bite.set_band_gain_db(q[0], q[1])
+	_bus("Motor", "Sfx", [eq]); _bus("Gun", "Sfx", [bite, _street(.12)]); _bus("Score", "Music")
 	for b: String in ["Sfx", "Voice", "Amb"]: _bus(b + "Near", b, [_street(.16)]); _bus(b + "Far", b, [_street(.55)]); _bus(b + "Corner", b, [_low(1100), _street(.7)])
 	var meta: Dictionary = Models.json("res://audio/audio.json")
 	for k: String in meta.clips:
@@ -64,7 +66,8 @@ func _place(n: String, bus: String, unit: float) -> AudioStreamPlayer3D:
 
 func volumes() -> void:
 	for q: Array in [["Master", "master"], ["Music", "music"], ["Sfx", "sfx"], ["Voice", "voice"], ["Amb", "amb"], ["Ui", "ui"]]: AudioServer.set_bus_volume_db(AudioServer.get_bus_index(q[0]), linear_to_db(pow(Conf.v[q[1]] / 100.0, 1.6) + 1e-5))
-	_limit.threshold = -24.0 if Conf.v.night else -10.0; _limit.ratio = 8.0 if Conf.v.night else 3.0; _limit.gain = 5.0 if Conf.v.night else 0.0
+	# the engine cuts by 2.08 * (1 - 1 / ratio) dB for each dB over the threshold: above a ratio of 1.9 loud sounds end up quieter than soft ones
+	_limit.threshold = -26.0 if Conf.v.night else -8.0; _limit.ratio = 1.5 if Conf.v.night else 1.15; _limit.gain = 9.0 if Conf.v.night else 0.0
 	if Conf.v.device in AudioServer.get_output_device_list() and AudioServer.output_device != Conf.v.device: AudioServer.output_device = Conf.v.device
 
 func _choose(k: String, i: int) -> AudioStream:

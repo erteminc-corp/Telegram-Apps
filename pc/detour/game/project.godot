@@ -72,6 +72,10 @@ g_wind={
 "type": "vec2",
 "value": Vector2(1, 0.3)
 }
+g_gore={
+"type": "float",
+"value": 1.0
+}
 g_car={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 1)

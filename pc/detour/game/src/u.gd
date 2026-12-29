@@ -31,3 +31,5 @@ class Rng:
 		return ((t ^ (t >> 14)) & 0xFFFFFFFF) / 4294967296.0
 	func pick(a: Array) -> Variant:
 		return a[int(next() * a.size())]
+	func range_i(n: int) -> int:
+		return int(next() * n)

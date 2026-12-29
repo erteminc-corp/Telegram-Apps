@@ -10,6 +10,7 @@ Human bodies are based on MakeHuman / MPFB, CC0. The car, the town and the stree
 
 # Fonts
 Oswald: The Oswald Project Authors, SIL Open Font License 1.1.
+PT Mono: ParaType Ltd, ParaType Free Font License (fonts/PTMono-license.txt).
 Noto Sans CJK SC: Adobe, Google, SIL Open Font License 1.1.
 
 # Technology
