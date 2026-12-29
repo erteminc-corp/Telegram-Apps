@@ -81,7 +81,7 @@ func _look(g: Node, dir: String, names: PackedStringArray) -> void:
 		if n == "hurt": g.st.hp = g.st.max * .2
 		if n == "over": g.hurt(9999); wait = 100
 		if n == "boom": g._explode(Vector3(x, .4, z + 12), 5, false); wait = 14
-		if n == "back": g._held = true; g.auto = [0.0, .6, 0.0]
+		if n == "back": await _frames(g, wait, 0); g._look = Vector2(2.6, -.12); g.crowd.cam_dir *= -1; wait = 5
 		await _frames(g, wait, 4); print(full, " x ", g.car.x, " z ", g.car.z, " y ", g.car.y, " v ", g.car.speed, " people ", g.crowd.agents.size(), " ammo ", g.weapons.ammo); await _save(g, dir, full.replace("/", "_"))
 
 ## Plays for a while without pictures: every car, every event, bridges and tunnels, the garage, the end of the game.

@@ -7,7 +7,7 @@ enum { MENU, DRIVE, PAUSE, OVER }
 var mode := MENU
 var video := Video.new(); var sound := Sound.new(); var ui := Ui.new(); var city := City.new(); var car := Car.new(); var crowd := Crowd.new(); var props := Props.new(); var fx := Fx.new(); var weapons := Weapons.new(); var events := Events.new(); var cam := Camera3D.new()
 var st := {}
-var _look := Vector2.ZERO; var _held := false; var _orbit := 0.0; var _tale := ""; var _cash := 0.0; var _saved := 0.0; var _roof := 0.0
+var _look := Vector2.ZERO; var _held := false; var _orbit := 0.0; var _tale := ""; var _cash := 0.0; var _saved := 0.0; var _roof := 0.0; var _arm := 9.0
 var _ver := -1; var _time := 0.0; var _yaw := 0.0; var _cam_ready := false; var _intro := 0.0; var _acc := 0.0; var _pad := false; var _ready_ := false; var _blood := 0.0; var _wait := 0.0; var _veil := 1.0; var _over_t := 0.0; var _was_max := 0
 
 var _show: Array[SpotLight3D] = [] ## the lights of the garage
@@ -277,7 +277,7 @@ func _camera(dt: float) -> void:
 	var sp := clampf(absf(car.speed) / 20, 0, 1); var t := city.town; st.shake = maxf(0, st.shake - dt * 2.2); var look: Vector3; cam.fov = float(Conf.v.fov) + sp * 5; var size: float = car.hl / 2.3
 	var stick := Vector2(-_stick(JOY_AXIS_RIGHT_X), _stick(JOY_AXIS_RIGHT_Y)) if mode == DRIVE else Vector2.ZERO # looking around: right mouse button or right stick
 	if stick.length() > .1: _look = _look.lerp(Vector2(stick.x * PI * .95, stick.y * .8), 1 - exp(-6 * dt))
-	elif not _held: _look *= exp(-4.5 * dt)
+	elif not _held: _look = _look * exp(-4.5 * dt) if _look.length() > .002 else Vector2.ZERO
 	if mode == MENU and ui.screen == "garage":
 		var a := car.yaw + .66 + sin(_time * .16) * .24 + _orbit; var q := minf(6.4 * size, t.ray(car.x, car.z, sin(a), cos(a), 11) - .4); cam.position = Vector3(car.x + sin(a) * q, 1.9 * size, car.z + cos(a) * q); cam.fov = 52; look = Vector3(car.x + cos(a) * q * .30, .80 * size, car.z - sin(a) * q * .30); _cam_ready = false
 	elif mode == MENU:
@@ -288,6 +288,10 @@ func _camera(dt: float) -> void:
 		if not _cam_ready: _yaw = car.yaw; _cam_ready = true
 		_yaw += U.angle_diff(car.yaw, _yaw) * (1 - exp(-(2.0 if car.speed < -1.5 else 4.2) * dt)); var zoom: float = float({near = .72, far = 1.2}.get(Conf.v.cam, 1.0)) * lerpf(1, size, .8); var far := (7.8 + sp * 1.4) * zoom; var high := 5.2 * zoom + sp * .5; var y0 := car.y + .9
 		var turned := clampf(_look.length() * 1.6, 0, 1); var arm := Vector2(far, high - .9).length(); var el := clampf(atan2(high - .9, far) + _look.y, .04, 1.4); far = arm * cos(el); high = .9 + arm * sin(el); var a := _yaw + _look.x; var bx := -sin(a); var bz := -cos(a); var w := minf(far, t.ray(car.x, car.z, bx, bz, far + 1) - .4)
+		if _look.length() > .04: # looking aside: keep corners, awnings and balconies out of the way, and come back out gently
+			for q: float in [-.12, .12]: w = minf(w, t.ray(car.x, car.z, -sin(a + q), -cos(a + q), far + 1) - 1.5)
+			w = maxf(1.6, w)
+		_arm = w if w < _arm or _look == Vector2.ZERO else U.damp(_arm, w, 5, dt); w = minf(w, _arm)
 		var h := high + (far - w) * .35; var p := t.collide(Vector2(car.x + bx * w, car.z + bz * w), .35, car.y + h - .6); var y := car.y + h; var top := INF
 		for i in 6: var k := lerpf(-.35, 1.0, i / 5.0); top = minf(top, t.ceiling(car.x + (p.x - car.x) * k, car.z + (p.y - car.z) * k, car.y))
 		_roof = U.damp(_roof, 1.0 if top < INF else 0.0, 9, dt) # duck under bridges and into tunnels
