@@ -9,8 +9,37 @@ export const U = {
   uLamps: { value: [] as THREE.Vector4[] }, uLampCol: { value: new THREE.Color(1, 0.56, 0.24) },
   uHeadPos: { value: new THREE.Vector3() }, uHeadDir: { value: new THREE.Vector3(0, 0, 1) }, uHead: { value: 1 },
   uAmb: { value: new THREE.Color(0.1, 0.12, 0.17) },
+  // the same lamps in view space, for the cheap light loop below
+  uLampV: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) }, uLampN: { value: 6 }, uDownV: { value: new THREE.Vector3(0, -1, 0) }, uPtV: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uPtC: { value: [new THREE.Color(0xff2010), new THREE.Color(0xffe2c0)] }, uFar: { value: 70 },
   uGrime: { value: 0.2 }, uBlood: { value: 0 },
 };
+// Street lamps are lit by one compact loop instead of full spot lights: much cheaper per pixel.
+THREE.ShaderChunk.lights_pars_begin += /* glsl */ `
+uniform vec4 uLampV[6]; uniform int uLampN; uniform vec3 uDownV;
+#define LAMPC vec3(1.,.36,.09)
+uniform vec4 uPtV[2]; uniform vec3 uPtC[2];
+float ggx(vec3 L,vec3 V,vec3 N,float r){ vec3 H=normalize(L+V); float nh=max(0.,dot(N,H)),lh=max(.15,dot(L,H)),a=max(r*r,.004),d=nh*nh*(a*a-1.)+1.; return a*a/(d*d*lh*lh*(r*4.+2.))*.31831; }
+`;
+THREE.ShaderChunk.lights_fragment_end += /* glsl */ `
+{
+  vec3 dl=vec3(0.),sl=vec3(0.);
+  for(int i=0;i<6;i++){ if(i>=uLampN) break; vec3 L=uLampV[i].xyz-geometryPosition; float d2=dot(L,L); if(d2>361.||uLampV[i].w<=0.) continue; float id=inversesqrt(d2); L*=id; float nl=dot(geometryNormal,L); if(nl<=0.) continue;
+    float w=d2/361.; w=1.-w*w; float k=nl*uLampV[i].w*w*w*id*sqrt(sqrt(id))*smoothstep(.34,.98,-dot(L,uDownV)); dl+=LAMPC*k;
+    #ifdef STANDARD
+      sl+=LAMPC*k*ggx(L,geometryViewDir,geometryNormal,material.roughness);
+    #endif
+  }
+  for(int i=0;i<2;i++){ vec3 L=uPtV[i].xyz-geometryPosition; float d2=dot(L,L); if(d2>150.) continue; float id=inversesqrt(d2); L*=id; float nl=dot(geometryNormal,L); if(nl<=0.) continue; float w=1.-d2/150.; float k=nl*uPtV[i].w*w*w*id*sqrt(id); dl+=uPtC[i]*k;
+    #ifdef STANDARD
+      sl+=uPtC[i]*k*ggx(L,geometryViewDir,geometryNormal,material.roughness);
+    #endif
+  }
+  #ifdef STANDARD
+    reflectedLight.directDiffuse+=dl*material.diffuseContribution*RECIPROCAL_PI; reflectedLight.directSpecular+=min(sl*material.specularColorBlended,vec3(12.));
+  #else
+    reflectedLight.directDiffuse+=dl*material.diffuseColor*RECIPROCAL_PI;
+  #endif
+}`;
 export const PUDDLE = /* glsl */ `
 uniform sampler2D uNoise; uniform float uTime, uRain;
 float puddleMask(vec2 p){
@@ -28,6 +57,8 @@ type Patch = (s: { vertexShader: string; fragmentShader: string; uniforms: Recor
 export function patch(m: THREE.Material, key: string, fn: Patch) {
   m.onBeforeCompile = (s) => { Object.assign(s.uniforms, U); fn(s); }; m.customProgramCacheKey = () => key; return m;
 }
+/** Plain materials only need the shared uniforms. */
+export const lit = <T extends THREE.Material>(m: T): T => { patch(m, "lit", () => {}); return m; };
 const worldPos: Patch = (s) => {
   s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vWP; varying vec3 vWN;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvWP=(modelMatrix*vec4(position,1.)).xyz; vWN=normalize(mat3(modelMatrix)*normal);");
   s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vWP; varying vec3 vWN;\n" + PUDDLE);
@@ -49,7 +80,7 @@ function wetGround(t: tex.Tex, key: string, tile: number, puddles: number, base:
 
 export function cityMaterials() {
   const br = tex.brick(), pl = tex.plaster(), co = tex.concrete(), as = tex.asphalt(), pv = tex.paving(); U.uNoise.value = tex.noise();
-  const wall = (t: tex.Tex, n: number) => patch(new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(n, n), vertexColors: true, roughness: 0.82, envMapIntensity: 0.55 }), "wall", (s) => {
+  const wall = (t: tex.Tex, n: number) => patch(new THREE.MeshLambertMaterial({ map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(n, n), vertexColors: true }), "wall", (s) => {
     worldPos(s); // rain streaks and damp near the ground
     s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
       vec2 wuv=vec2(vWP.x+vWP.z,vWP.y); float st=texture2D(uNoise,wuv*vec2(.21,.012)).g; float damp=smoothstep(2.6,.0,vWP.y+texture2D(uNoise,wuv*.06).r*2.-1.); diffuseColor.rgb*=mix(1.,.55,smoothstep(.45,.8,st)*.7)*mix(1.,.55,damp);`)
@@ -68,32 +99,31 @@ export function cityMaterials() {
         float man=step(.9,fract(sd*31.))*smoothstep(.10,.08,length((p-vec2(.5+.2*sin(uTime*.6+sd*30.),.42))*vec2(1.,.55))); body*=1.-.85*man;
         totalEmissiveRadiance+=warm*lit*fl*mix(body*.95,shelf*room*.85,sh); }`);
   });
-  const detail = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, envMapIntensity: 0.6 }), "detail", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\nfloat dn=texture2D(uNoise,(vWP.xz+vWP.y*.7)*.9).b; diffuseColor.rgb*=.7+.6*dn;"); });
-  const metal = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.55, envMapIntensity: 1 }), "metal", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\nfloat dn=texture2D(uNoise,vec2(vWP.x+vWP.z,vWP.y*.6+vWP.z*.3)*.8).r; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.07,.03),smoothstep(.62,.78,dn)*.8);"); });
-  const st = tex.signs(), sign = patch(new THREE.MeshStandardMaterial({ map: st, vertexColors: true, roughness: 0.35 }), "sign", (s) => {
+  const detail = patch(new THREE.MeshLambertMaterial({ vertexColors: true }), "detail", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\nfloat dn=texture2D(uNoise,(vWP.xz+vWP.y*.7)*.9).b; diffuseColor.rgb*=.7+.6*dn;"); });
+  const metal = patch(new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xb0b0b0 }), "metal", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\nfloat dn=texture2D(uNoise,vec2(vWP.x+vWP.z,vWP.y*.6+vWP.z*.3)*.8).r; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.07,.03),smoothstep(.62,.78,dn)*.8);"); });
+  const st = tex.signs(), sign = patch(new THREE.MeshLambertMaterial({ map: st, vertexColors: true }), "sign", (s) => {
     worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "{ float k=vColor.r; float fk=fract(floor(vWP.x*.7)*.37+floor(vWP.z*.7)*.73); if(fk>.7) k*=.25+.75*step(.35,texture2D(uNoise,vec2(uTime*.9+fk*5.,fk)).a); totalEmissiveRadiance+=texture2D(map,vMapUv).rgb*k*2.4; }"); });
   const paving = wetGround(pv, "paving", 3, 0.55, 0.62), road = wetGround(as, "road", 1.7, 1, 0.5);
-  const paint = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false }), "paint", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a=.75*smoothstep(.35,.62,texture2D(uNoise,vWP.xz*.31).b*.6+texture2D(uNoise,vWP.xz*1.7).a*.4)*(1.-.75*puddleMask(vWP.xz));"); });
+  const paint = patch(new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false }), "paint", (s) => { worldPos(s); s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a=.75*smoothstep(.35,.62,texture2D(uNoise,vWP.xz*.31).b*.6+texture2D(uNoise,vWP.xz*1.7).a*.4)*(1.-.75*puddleMask(vWP.xz));"); });
   const shadow = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }); shadow.shadowSide = THREE.DoubleSide;
-  const mats: CityMaterials = { brick: wall(br, 1), plaster: wall(pl, 0.7), concrete: wall(co, 0.8), detail, metal, glass, sign, paving, paint, shadow };
-  return { mats, road };
+  const mats: CityMaterials = { brick: wall(br, 1), plaster: wall(pl, 0.7), concrete: wall(co, 0.8), detail, fine: detail, metal, glass, sign, paving, paint, shadow };
+  return { mats, road, shiny: [glass, paving, road] as THREE.MeshStandardMaterial[] };
 }
 
-/** Low-res dusk skyline used for image-based light and reflections. */
-export function skyMaterial(env = false): THREE.ShaderMaterial {
+export const SKY = /* glsl */ `uniform float uFlash; uniform vec3 uBolt; uniform float uBoltSeed,uBoltOn;
+vec3 skyCol(vec3 d){ float h=d.y; float w=pow(max(0.,dot(normalize(d.xz+1e-4),normalize(vec2(-.6,-.8)))),2.);
+        vec3 c=mix(vec3(.060,.075,.115),vec3(.018,.026,.050),smoothstep(.0,.7,h)); c+=mix(vec3(.050,.034,.045),vec3(.46,.17,.060),w)*exp(-max(h,0.)*5.5);
+        vec2 q=d.xz/(max(h,.0)+.22); float n=textureLod(uNoise,q*.055+uTime*.0011,0.).r*.6+textureLod(uNoise,q*.15-uTime*.0016,0.).g*.3+textureLod(uNoise,q*.42,0.).b*.1; float cl=smoothstep(.36,.68,n);
+        c=mix(c,c*.32+vec3(.016,.018,.024),cl*smoothstep(-.02,.2,h)); c+=vec3(.24,.085,.045)*w*smoothstep(.45,.62,n)*(1.-cl*.6)*exp(-max(h,0.)*3.5);
+        float bd=max(0.,dot(d,uBolt)); c+=vec3(.55,.62,.85)*uFlash*(.25+.9*pow(bd,6.))*(.35+.9*cl);
+        if(uBoltOn>0.){ vec3 r=normalize(cross(vec3(0.,1.,0.),uBolt)); float x=dot(d,r),y=h; float j=(textureLod(uNoise,vec2(y*.8+uBoltSeed,.3),0.).r-.5)*.42+(textureLod(uNoise,vec2(y*1.6+uBoltSeed,.7),0.).a-.5)*.045; float j2=j+(textureLod(uNoise,vec2(y*2.+uBoltSeed*2.,.1),0.).g-.5)*.3*smoothstep(.45,.1,y);
+          float l=.0016/abs(x-j)+.0006/abs(x-j2)*step(y,.45); c+=vec3(.7,.8,1.)*min(l,6.)*step(0.,dot(d,uBolt))*smoothstep(.75,.6,y)*uBoltOn; } return c; }`;
+/** Dusk skyline baked once into the reflection map. */
+export function skylineMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { ...U, uBolt: BOLT.dir, uBoltSeed: BOLT.seed, uBoltOn: BOLT.on }, side: THREE.BackSide, depthWrite: false, toneMapped: false,
     vertexShader: `varying vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*mat4(mat3(modelViewMatrix))*vec4(position,1.); gl_Position=p.xyww; }`,
-    fragmentShader: `varying vec3 vD; uniform sampler2D uNoise; uniform float uTime,uFlash,uRain; uniform vec3 uBolt; uniform float uBoltSeed,uBoltOn;
-      void main(){ vec3 d=normalize(vD); float h=d.y; float w=pow(max(0.,dot(normalize(d.xz+1e-4),normalize(vec2(-.6,-.8)))),2.);
-        vec3 c=mix(vec3(.060,.075,.115),vec3(.018,.026,.050),smoothstep(.0,.7,h)); c+=mix(vec3(.050,.034,.045),vec3(.46,.17,.060),w)*exp(-max(h,0.)*5.5);
-        vec2 q=d.xz/(max(h,.0)+.22); float n=texture2D(uNoise,q*.055+uTime*.0011).r*.6+texture2D(uNoise,q*.15-uTime*.0016).g*.3+texture2D(uNoise,q*.42).b*.1; float cl=smoothstep(.36,.68,n);
-        c=mix(c,c*.32+vec3(.016,.018,.024),cl*smoothstep(-.02,.2,h)); c+=vec3(.24,.085,.045)*w*smoothstep(.45,.62,n)*(1.-cl*.6)*exp(-max(h,0.)*3.5);
-        float bd=max(0.,dot(d,uBolt)); c+=vec3(.55,.62,.85)*uFlash*(.25+.9*pow(bd,6.))*(.35+.9*cl);
-        if(uBoltOn>0.){ vec3 r=normalize(cross(vec3(0.,1.,0.),uBolt)); float x=dot(d,r),y=h; float j=(texture2D(uNoise,vec2(y*.8+uBoltSeed,.3)).r-.5)*.42+(texture2D(uNoise,vec2(y*1.6+uBoltSeed,.7)).a-.5)*.045; float j2=j+(texture2D(uNoise,vec2(y*2.+uBoltSeed*2.,.1)).g-.5)*.3*smoothstep(.45,.1,y);
-          float l=.0016/abs(x-j)+.0006/abs(x-j2)*step(y,.45); c+=vec3(.7,.8,1.)*min(l,6.)*step(0.,dot(d,uBolt))*smoothstep(.75,.6,y)*uBoltOn; }
-        ${env ? `float a=atan(d.z,d.x); float bh=.16+.22*floor(fract(sin(floor(a*4.)*12.9)*43758.5)*4.)/4.; if(h<bh){ c=vec3(.018,.019,.022); vec2 g=vec2(a*22.,h*26.); vec2 id=floor(g); float rn=fract(sin(dot(id,vec2(12.9,78.2)))*43758.5); if(rn>.8&&h>.02) c+=vec3(.9,.45,.16)*.55*step(.25,fract(g.x))*step(.3,fract(g.y)); } if(h<0.) c=vec3(.016,.017,.020); float lm=step(.985,cos(a*5.))*smoothstep(.035,.0,abs(h-.32)); c+=vec3(1.,.55,.22)*lm*9.;` : ""}
-        gl_FragColor=vec4(c,1.); }`,
+    fragmentShader: `varying vec3 vD; uniform sampler2D uNoise; uniform float uTime,uRain; ${SKY} void main(){ vec3 d=normalize(vD); float h=d.y; vec3 c=skyCol(d); float a=atan(d.z,d.x); float bh=.16+.22*floor(fract(sin(floor(a*4.)*12.9)*43758.5)*4.)/4.; if(h<bh){ c=vec3(.018,.019,.022); vec2 g=vec2(a*22.,h*26.); vec2 id=floor(g); float rn=fract(sin(dot(id,vec2(12.9,78.2)))*43758.5); if(rn>.8&&h>.02) c+=vec3(.9,.45,.16)*.55*step(.25,fract(g.x))*step(.3,fract(g.y)); } if(h<0.) c=vec3(.016,.017,.020); float lm=step(.985,cos(a*5.))*smoothstep(.035,.0,abs(h-.32)); c+=vec3(1.,.55,.22)*lm*9.; gl_FragColor=vec4(c,1.); }`,
   });
 }
 export const BOLT = { dir: { value: new THREE.Vector3(0, 0.4, 1).normalize() }, seed: { value: 0 }, on: { value: 0 } };
@@ -107,9 +137,9 @@ export function carMaterials(names: readonly string[]): THREE.Material[] {
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.055,.044,.032),mud*.85); float bl=smoothstep(.60,.64,texture2D(uNoise,du*.8+vOP.x).g*.55+texture2D(uNoise,du*3.1).a*.45+(vOP.z*.10+.02)+uBlood*.16-.12)*step(.01,uBlood); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.10,.004,.004),bl*.92);`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor=mix(mix(roughness,.85,mud),.18,bl);");
   };
-  const std = (o: THREE.MeshPhysicalMaterialParameters) => new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1, ...o });
+  const std = (o: THREE.MeshStandardMaterialParameters) => lit(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1, ...o }));
   const make: Record<string, () => THREE.Material> = {
-    paint: () => patch(new THREE.MeshPhysicalMaterial({ vertexColors: true, color: 0x65764c, roughness: 0.42, metalness: 0.15, clearcoat: 0.85, clearcoatRoughness: 0.24, envMapIntensity: 1.5 }), "carpaint", dirt),
+    paint: () => patch(new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x65764c, roughness: 0.27, metalness: 0.2, envMapIntensity: 1.7 }), "carpaint", dirt),
     trim: () => patch(std({ color: 0x141516, roughness: 0.62 }), "cartrim", dirt), steel: () => patch(std({ color: 0x3a3c3f, roughness: 0.38, metalness: 0.75 }), "carsteel", dirt),
     chrome: () => std({ color: 0xaeb2b6, roughness: 0.16, metalness: 1 }), glass: () => std({ color: 0x0c1112, roughness: 0.03, transparent: true, opacity: 0.62, envMapIntensity: 2.2, side: THREE.DoubleSide }),
     lamp: () => std({ color: 0xd8dcd8, roughness: 0.1, emissive: 0xfff0d0, emissiveIntensity: 7 }), tail: () => std({ color: 0x5a0605, roughness: 0.2, emissive: 0xff1208, emissiveIntensity: 1.6 }), amber: () => std({ color: 0xa04a08, roughness: 0.2, emissive: 0xff7a10, emissiveIntensity: 0.25 }),

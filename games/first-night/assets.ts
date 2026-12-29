@@ -18,7 +18,8 @@ export interface Models { people: Record<string, THREE.BufferGeometry>; car: Rec
 export async function loadModels(): Promise<Models> {
   const [pb, cb] = await Promise.all([bin(peopleUrl, "people.bin"), bin(carUrl, "car.bin")]);
   const people: Models["people"] = {};
-  for (const [name, m] of Object.entries(peopleMeta.chars)) {
+  type Rec = { nv: number; ni: number; pos: number; nor: number; info: number; si: number; sw: number; idx: number };
+  const body = (m: Rec) => {
     const g = new THREE.BufferGeometry();
     const q = new Int16Array(pb, m.pos, m.nv * 3), p = new Float32Array(m.nv * 3);
     for (let i = 0; i < p.length; i++) p[i] = q[i]! / 16000;
@@ -30,8 +31,9 @@ export async function loadModels(): Promise<Models> {
     g.setAttribute("aBone", new THREE.BufferAttribute(new Float32Array(si), 4));
     g.setAttribute("aWeight", new THREE.BufferAttribute(new Uint8Array(pb, m.sw, m.nv * 4), 4, true));
     g.setIndex(new THREE.BufferAttribute(new Uint16Array(pb, m.idx, m.ni), 1));
-    people[name] = g;
-  }
+    return g;
+  };
+  for (const [name, m] of Object.entries(peopleMeta.chars)) { people[name] = body(m); people[`${name}:far`] = body(m.lod); }
   const car = {} as Models["car"];
   for (const [name, m] of Object.entries(carMeta.parts)) {
     const g = new THREE.BufferGeometry();

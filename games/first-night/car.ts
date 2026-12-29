@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { carMeta, type Models } from "./assets";
-import { collide, groundY } from "./city";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { collide, groundY, shadowOnly } from "./city";
 import { carMaterials } from "./materials";
 import { angDiff, clamp, damp, lerp } from "./util";
 
@@ -11,11 +12,17 @@ export class Car {
   private y = 0; private vy = 0; private pitch = 0; private vp = 0; private roll = 0; private vr = 0; private spin = 0; private pvf = 0; private wy = [0, 0, 0, 0];
   onCrash: (impact: number, x: number, z: number) => void = () => {};
   constructor(m: Models["car"]) {
-    this.mats = carMaterials(carMeta.materials); const mesh = (g: THREE.BufferGeometry) => { const o = new THREE.Mesh(g, this.mats); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; return o; };
+    this.mats = carMaterials(carMeta.materials); const mesh = (g: THREE.BufferGeometry) => { const o = new THREE.Mesh(g, this.mats); o.receiveShadow = true; o.frustumCulled = false; return o; };
     this.group.add(this.body); this.body.add(mesh(m.body)); this.steerWheel = mesh(m.steer); const p = new THREE.Group(); p.position.set(carMeta.steer[0]!, carMeta.steer[1]!, carMeta.steer[2]!); p.rotation.x = -0.45; p.add(this.steerWheel); this.body.add(p);
     // meta axles are in modelling space (front is negative), game forward is +z
     [[1, 0], [-1, 0], [1, 1], [-1, 1]].forEach(([s, a]) => { const w = new THREE.Group(), i = new THREE.Group(); const o = mesh(m.wheel); if (s! < 0) o.rotation.y = Math.PI; i.add(o); w.add(i); w.position.set(carMeta.track * s!, carMeta.wheelRadius, -carMeta.axles[a!]!); this.group.add(w); this.wheels.push(w); });
     this.group.rotation.order = "YXZ";
+    { // the real model is heavy, so its shadow comes from a stack of slabs with the same outline
+      const p = m.body.attributes.position!, N = 16, y: number[][] = Array.from({ length: N }, () => []), w = new Float32Array(N); for (let i = 0; i < p.count; i++) { const k = clamp(Math.floor(((p.getZ(i) + 2.4) / 4.8) * N), 0, N - 1); y[k]!.push(p.getY(i)); w[k] = Math.max(w[k]!, Math.min(0.92, Math.abs(p.getX(i)))); }
+      const g: THREE.BufferGeometry[] = []; y.forEach((a, k) => { if (!a.length) return; a.sort((q, r) => q - r); const top = a[Math.floor(a.length * 0.97)]!, z = ((k + 0.5) / N) * 4.8 - 2.4, belt = Math.min(top, 1.15); g.push(new THREE.BoxGeometry(w[k]! * 2, belt - 0.42, 4.8 / N).translate(0, (belt + 0.42) / 2, z)); if (top > belt + 0.05) g.push(new THREE.BoxGeometry(Math.min(1.5, w[k]! * 2), top - belt, 4.8 / N).translate(0, (top + belt) / 2, z)); });
+      for (const s of [-1, 1]) for (const a of carMeta.axles) g.push(new THREE.CylinderGeometry(carMeta.wheelRadius, carMeta.wheelRadius, 0.26, 12).rotateZ(Math.PI / 2).translate(carMeta.track * s, carMeta.wheelRadius, -a));
+      const o = new THREE.Mesh(mergeGeometries(g)!, new THREE.MeshBasicMaterial()); o.castShadow = true; o.frustumCulled = false; shadowOnly(o); this.body.add(o);
+    }
   }
   mat(n: string) { return this.mats[carMeta.materials.indexOf(n)] as THREE.MeshStandardMaterial; }
   reset(x: number, z: number, yaw: number) { Object.assign(this, { x, z, yaw, vx: 0, vz: 0, speed: 0, steer: 0, y: 0, vy: 0, pitch: 0, roll: 0, vp: 0, vr: 0 }); }

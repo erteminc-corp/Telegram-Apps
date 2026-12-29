@@ -2,7 +2,7 @@
 // Poses are computed on the CPU for a 17-bone rig and sent as a bone texture.
 import * as THREE from "three";
 import { peopleMeta } from "./assets";
-import { CURB, SW, blockRect, collide, colOf, groundY, rowOf, xStreet, xWidth, zStreet, zWidth } from "./city";
+import { CURB, SW, VIEW, blockRect, collide, colOf, groundY, rayWall, rowOf, seen, shadowOnly, xStreet, xWidth, zStreet, zWidth } from "./city";
 import { U } from "./materials";
 import { angDiff, clamp, damp, hash, lerp, pick, rng, smooth } from "./util";
 
@@ -32,22 +32,22 @@ const SKIN = [[0.78, 0.56, 0.44], [0.68, 0.47, 0.35], [0.5, 0.33, 0.24], [0.84, 
 const TOPS = [[0.45, 0.1, 0.09], [0.12, 0.2, 0.34], [0.55, 0.52, 0.44], [0.12, 0.13, 0.14], [0.16, 0.28, 0.2], [0.6, 0.42, 0.12], [0.3, 0.22, 0.32], [0.62, 0.6, 0.58], [0.2, 0.32, 0.4]], PANTS = [[0.1, 0.13, 0.2], [0.09, 0.09, 0.1], [0.27, 0.23, 0.17], [0.18, 0.2, 0.22]], HAIR = [[0.05, 0.035, 0.025], [0.14, 0.08, 0.04], [0.35, 0.24, 0.12], [0.3, 0.3, 0.3], [0.22, 0.07, 0.03]];
 
 export class Crowd {
-  agents: Agent[] = []; max = 40; heat = 0; private tex: THREE.DataTexture; private data: Float32Array; private meshes: THREE.Mesh[] = []; private joints: number[][][]; private sexes: string[]; private r = rng((Math.random() * 1e9) | 0);
+  agents: Agent[] = []; max = 40; heat = 0; private tex: THREE.DataTexture; private data: Float32Array; private near: THREE.Mesh[] = []; private cast: THREE.Mesh[] = []; private far: THREE.Mesh[] = []; private joints: number[][][]; private sexes: string[]; private r = rng((Math.random() * 1e9) | 0);
   private w = Array.from({ length: NB }, mat); private l = mat(); private tmp = mat(); private fix: number[][];
   constructor(geos: Record<string, THREE.BufferGeometry>, scene: THREE.Scene, private ev: CrowdEvents) {
     const chars = Object.entries(peopleMeta.chars); this.joints = chars.map(([, c]) => c.joints); this.sexes = chars.map(([, c]) => c.sex);
     // angle that brings the A-pose arm down to the side
     this.fix = this.joints.map((j) => { const a = j[UAL]!, b = j[LAL]!; return [Math.atan2(a[1]! - b[1]!, b[0]! - a[0]!) - 1.42]; });
-    this.data = new Float32Array(TEX * MAX * chars.length * 4); this.tex = new THREE.DataTexture(this.data as Float32Array<ArrayBuffer>, TEX, MAX * chars.length, THREE.RGBAFormat, THREE.FloatType); this.tex.needsUpdate = true;
-    chars.forEach(([name], b) => {
-      const g = new THREE.InstancedBufferGeometry(); const s = geos[name]!; g.index = s.index; for (const k of Object.keys(s.attributes)) g.setAttribute(k, s.attributes[k]!); g.instanceCount = 0;
-      const u = { uBones: { value: this.tex }, uRow: { value: b * MAX }, uMouth: { value: chars[b]![1].height - 0.19 } };
+    this.data = new Float32Array(TEX * MAX * 4); this.tex = new THREE.DataTexture(this.data as Float32Array<ArrayBuffer>, TEX, MAX, THREE.RGBAFormat, THREE.FloatType); this.tex.needsUpdate = true;
+    const geo = (n: string) => { const g = new THREE.InstancedBufferGeometry(), q = geos[n]!; g.index = q.index; for (const k of Object.keys(q.attributes)) g.setAttribute(k, q.attributes[k]!); g.instanceCount = 0; return g; };
+    const make = (b: number): [THREE.Material, THREE.Material] => {
+      const u = { uBones: { value: this.tex }, uRow: { value: 0 }, uMouth: { value: chars[b]![1].height - 0.19 } };
       const vert = (v: string, depth: boolean) => v.replace("#include <common>", `#include <common>
         attribute vec4 aBone,aWeight; attribute vec2 aInfo; uniform sampler2D uBones; uniform float uRow; varying vec3 vRest; varying vec2 vInfo; flat varying int vRow;
         mat4 boneM(float b){ int x=int(b)*3,y=int(uRow)+gl_InstanceID; return transpose(mat4(texelFetch(uBones,ivec2(x,y),0),texelFetch(uBones,ivec2(x+1,y),0),texelFetch(uBones,ivec2(x+2,y),0),vec4(0.,0.,0.,1.))); }`)
         .replace(depth ? "#include <begin_vertex>" : "#include <beginnormal_vertex>", `mat4 sk=boneM(aBone.x)*aWeight.x+boneM(aBone.y)*aWeight.y+boneM(aBone.z)*aWeight.z+boneM(aBone.w)*aWeight.w; ${depth ? "" : "vec3 objectNormal=mat3(sk)*normal;"} ${depth ? "vec3 transformed=(sk*vec4(position,1.)).xyz;" : ""}`)
         .replace("#include <begin_vertex>", "vec3 transformed=(sk*vec4(position,1.)).xyz; vRest=position; vInfo=aInfo; vRow=int(uRow)+gl_InstanceID;");
-      const m = new THREE.MeshStandardMaterial({ roughness: 0.7, envMapIntensity: 0.55 });
+      const m = new THREE.MeshLambertMaterial();
       m.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, U, u); sh.vertexShader = vert(sh.vertexShader, false);
         sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vRest; varying vec2 vInfo; flat varying int vRow; uniform sampler2D uBones,uNoise; float gRough;")
@@ -62,10 +62,11 @@ export class Crowd {
         sh.uniforms.uRainW = U.uRain;
       }; m.customProgramCacheKey = () => "crowd";
       const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); d.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, u); sh.vertexShader = vert(sh.vertexShader, true); }; d.customProgramCacheKey = () => "crowdDepth";
-      const mesh = new THREE.Mesh(g, m); mesh.customDepthMaterial = d; mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh); this.meshes.push(mesh);
-      // uRow differs per body although the program is shared
-      m.userData.u = u;
-    });
+      m.userData.u = u; return [m, d];
+    };
+    // near bodies use the full mesh, but cast the shadow of the light one
+    const put = (g: THREE.BufferGeometry, [m, d]: [THREE.Material, THREE.Material], shadow: boolean) => { const o = new THREE.Mesh(g, m); o.customDepthMaterial = d; o.frustumCulled = false; o.castShadow = shadow; o.receiveShadow = true; scene.add(o); return o; };
+    chars.forEach(([name], b) => { const n = make(b); this.near.push(put(geo(name), n, false)); const c = put(geo(`${name}:far`), n, true); shadowOnly(c); this.cast.push(c); this.far.push(put(geo(`${name}:far`), make(b), true)); });
   }
   sex(a: Agent) { return this.sexes[a.body]!; }
   private palette(a: Agent) {
@@ -73,7 +74,7 @@ export class Crowd {
     p.set([s[0]!, s[1]!, s[2]!, a.blood, t[0]! * k, t[1]! * k, t[2]! * k, a.seed * 7.3 % 1, q[0]! * k, q[1]! * k, q[2]! * k, a.zombie ? 1 : 0, h[0]!, h[1]!, h[2]!, r()]);
   }
   private make(x: number, z: number, zombie: boolean): Agent {
-    const r = this.r, a: Agent = { body: Math.floor(r() * this.meshes.length), zombie, state: zombie ? "wander" : "walk", x, y: groundY(x, z), z, yaw: r() * 6.28, spd: 0, want: 0, phase: r() * 6.28, t: r() * 4, seed: r(), runner: zombie && r() < 0.16 + this.heat * 0.25, cw: r() < 0.5 ? 1 : -1, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, blood: zombie ? 0.25 + r() * 0.75 : 0, scale: 0.95 + r() * 0.1, foe: null, voice: 1 + r() * 6, dead: false, crawl: zombie && r() < 0.07, pal: new Float32Array(16), tx: x, tz: z, turn: 0, hitCd: 0 };
+    const r = this.r, a: Agent = { body: Math.floor(r() * this.near.length), zombie, state: zombie ? "wander" : "walk", x, y: groundY(x, z), z, yaw: r() * 6.28, spd: 0, want: 0, phase: r() * 6.28, t: r() * 4, seed: r(), runner: zombie && r() < 0.16 + this.heat * 0.25, cw: r() < 0.5 ? 1 : -1, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, blood: zombie ? 0.25 + r() * 0.75 : 0, scale: 0.95 + r() * 0.1, foe: null, voice: 1 + r() * 6, dead: false, crawl: zombie && r() < 0.07, pal: new Float32Array(16), tx: x, tz: z, turn: 0, hitCd: 0 };
     this.palette(a); this.agents.push(a); return a;
   }
   clear() { this.agents.length = 0; }
@@ -89,9 +90,10 @@ export class Crowd {
   }
   populate(car: CarBody, near: number, budget: number) {
     const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), r = this.r;
-    this.agents = this.agents.filter((a) => { const dx = a.x - car.x, dz = a.z - car.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / (d || 1); return d < 95 && !(d > 34 && f < -0.2) && !(a.dead && a.t > 14 && f < 0.2); });
+    this.agents = this.agents.filter((a) => { const dx = a.x - car.x, dz = a.z - car.z, d = Math.hypot(dx, dz), f = (dx * fx + dz * fz) / (d || 1); return d < VIEW.far + 14 && !(d > 34 && f < -0.2) && !(a.dead && a.t > 14 && f < 0.2); });
     while (budget-- > 0 && this.agents.length < this.max) {
-      const s = this.spot(car.x, car.z, fx, fz, near, 78); if (!s) break;
+      const s = this.spot(car.x, car.z, fx, fz, near, VIEW.far + 4); if (!s) break;
+      if (budget < 1) { const dx = s[0] - car.x, dz = s[1] - car.z, d = Math.hypot(dx, dz); if (d < VIEW.far * 0.9 && (dx * fx + dz * fz) / d > 0.6 && rayWall(car.x, car.z, dx / d, dz / d, d) >= d - 0.5) continue; } // never pop up in plain sight
       const roll = r(), civ = 0.4 - this.heat * 0.2;
       if (roll < civ) this.make(s[0], s[1], false);
       else if (roll < civ + 0.16 && this.agents.length < this.max - 3) { // someone already running for their life
@@ -153,12 +155,15 @@ export class Crowd {
       const mv = a.spd * dt * (a.zombie && !a.runner && !a.crawl ? 0.7 + 0.5 * Math.abs(Math.sin(a.phase)) : 1); a.x += Math.sin(a.yaw) * mv + sx * 4 * dt; a.z += Math.cos(a.yaw) * mv + sz * 4 * dt; const q = { x: a.x, z: a.z }; if (collide(q, 0.38)) { a.x = q.x; a.z = q.z; if (a.state === "wander") a.t += dt * 6; }
       a.phase += mv * (a.crawl ? 5 : a.spd > 3 ? 2.35 : 3.9) / a.scale; a.y = damp(a.y, groundY(a.x, a.z), 14, dt);
     }
-    this.pose();
   }
-  private pose() {
-    const cnt = this.meshes.map(() => 0), time = U.uTime.value;
-    for (const a of this.agents) {
-      const b = a.body, k = cnt[b]!; if (k >= MAX) continue; cnt[b] = k + 1; const J = this.joints[b]!, W = this.w, fx = this.fix[b]![0]!;
+  /** Builds the bone rows for the people in view. */
+  pose() {
+    const time = U.uTime.value, lists: Agent[][] = Array.from({ length: this.near.length * 2 }, () => []); let total = 0;
+    for (const a of this.agents) if (total < MAX && seen(a.x, a.z, 4)) { total++; lists[a.body * 2 + (Math.hypot(a.x - VIEW.x, a.z - VIEW.z) < VIEW.lod ? 0 : 1)]!.push(a); }
+    const set = (m: THREE.Mesh, start: number, n: number) => { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = n; m.visible = n > 0; ((m.material as THREE.Material).userData.u as { uRow: { value: number } }).uRow.value = start; };
+    let start = 0; this.near.forEach((m, b) => { const n = lists[b * 2]!.length, f = lists[b * 2 + 1]!.length; set(m, start, n); set(this.cast[b]!, start, n); set(this.far[b]!, start + n, f); start += n + f; });
+    let row = 0; for (const a of lists.flat()) {
+      const b = a.body, J = this.joints[b]!, W = this.w, fx = this.fix[b]![0]!;
       const e = Array.from(E0) as number[]; const s = Math.sin(a.phase), c = Math.cos(a.phase), S = (i: number, x: number, y = 0, z = 0) => { e[i * 3] = x; e[i * 3 + 1] = y; e[i * 3 + 2] = z; }; let hipY = 0, lean = 0, rollZ = 0; const h = (q: number) => hash((a.seed * 1e6) | 0, q);
       const run = a.spd > 2.9;
       if (a.state === "fly") { const t = a.t * 9 + a.seed * 9; for (const [i, m] of [[UAL, 1.5], [UAR, 1.5], [LAL, 1], [LAR, 1], [THL, 0.9], [THR, 0.9], [CAL, 0.8], [CAR_, 0.8], [SPI, 0.35], [NEC, 0.4]] as const) S(i, Math.sin(t + i * 2.3) * m * 0.8 + (i === CAL || i === CAR_ ? 0.6 : 0), 0, Math.cos(t * 0.8 + i) * m * 0.5); }
@@ -178,7 +183,7 @@ export class Crowd {
       const pv = J[PEL]!, flying = a.state === "fly" || a.state === "down" || a.state === "turn", root = this.l, sc = a.scale;
       if (flying) { rot(this.tmp, a.rx, a.yaw + a.ry, a.rz, [0, 0, 0]); const down = a.state === "fly" ? 0.9 : Math.abs(Math.cos(a.rx)) * pv[1]! + Math.abs(Math.sin(a.rx)) * 0.13; const m = this.tmp; for (let q = 0; q < 3; q++) { root[q * 4] = m[q * 4]! * sc; root[q * 4 + 1] = m[q * 4 + 1]! * sc; root[q * 4 + 2] = m[q * 4 + 2]! * sc; root[q * 4 + 3] = -(m[q * 4 + 1]! * pv[1]!) * sc + [a.x, a.y + down, a.z][q]!; } }
       else { rot(this.tmp, lean, a.yaw, rollZ, [0, 0, 0]); const m = this.tmp, py = lean > 1 ? pv[1]! : 0; for (let q = 0; q < 3; q++) { root[q * 4] = m[q * 4]! * sc; root[q * 4 + 1] = m[q * 4 + 1]! * sc; root[q * 4 + 2] = m[q * 4 + 2]! * sc; root[q * 4 + 3] = -(m[q * 4 + 1]! * py) * sc + [a.x, a.y + (py + hipY) * sc, a.z][q]!; } }
-      const rowO = (b * MAX + k) * TEX * 4, L = L0;
+      const rowO = row++ * TEX * 4, L = L0;
       for (let i = 0; i < NB; i++) {
         rot(L, e[i * 3]!, e[i * 3 + 1]!, e[i * 3 + 2]!, J[i]!); const P = i ? W[PARENT[i]!]! : root;
         if (i === UAL || i === UAR) { const sg = i === UAL ? 1 : -1; rot(F0, 0, 0, sg * fx, J[i]!); mul(T0, L, F0); mul(W[i]!, P, T0); }
@@ -188,7 +193,7 @@ export class Crowd {
       }
       this.data.set(a.pal, rowO + NB * 12);
     }
-    this.meshes.forEach((m, i) => { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = cnt[i]!; m.visible = cnt[i]! > 0; }); this.tex.needsUpdate = true;
+    this.tex.needsUpdate = true;
   }
 }
 const E0 = new Float32Array(NB * 3), L0 = mat(), F0 = mat(), F1 = mat(), T0 = mat(), T1 = mat();

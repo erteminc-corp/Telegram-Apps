@@ -136,32 +136,34 @@ for ci, (name, c) in enumerate(CH.items()):
     for q, fl, r, w in out + eyes: AV.append(q); AF += [[i + o for i in f] for f in fl]; o += len(q)
     AV = np.concatenate(AV); tree = BVHTree.FromPolygons(AV.tolist(), AF)
     rg = np.random.default_rng(1); dirs = rg.normal(size=(40, 3)); dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
-    base = P[:, 1].min() - .12; ver = {k: [] for k in 'pnrwa'}; tri = []; vo = 0
-    budget = {0: 1700, 1: 1100, 2: 700, 3: 420, 4: 420, 5: 999}
-    for q, fl, r, w in out + eyes:
+    def shade(q, fl):
         N = normals(q, fl)
-        # make normals point outwards
-        ao = np.array([1 - sum(1 for d in dirs if d @ n > .05 and tree.ray_cast(Vector(p + n * .06), Vector(d), 2.2)[0]) / max(1, sum(1 for d in dirs if d @ n > .05)) for p, n in zip(q, N)])
-        me = bpy.data.meshes.new('m'); me.from_pydata(q.tolist(), [], fl); ob = bpy.data.objects.new('m', me); bpy.context.collection.objects.link(ob)
-        nt = sum(len(f) - 2 for f in fl)
-        if nt > budget[r]:
-            md = ob.modifiers.new('d', 'DECIMATE'); md.ratio = budget[r] / nt; md.use_collapse_triangulate = True
-        ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); ev.calc_loop_triangles()
-        qv = np.array([v.co[:] for v in ev.vertices]); tr = np.array([t.vertices[:] for t in ev.loop_triangles])
-        from scipy.spatial import cKDTree
-        dd, ii = cKDTree(q).query(qv, 3); k = 1 / (dd + 1e-4); k /= k.sum(1, keepdims=True)
-        n = (N[ii] * k[..., None]).sum(1); n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
-        ver['p'].append(qv); ver['n'].append(n); ver['r'].append(np.full(len(qv), r)); ver['w'].append((w[ii] * k[..., None]).sum(1)); ver['a'].append((ao[ii] * k).sum(1)); tri.append(tr + vo); vo += len(qv)
-        bpy.data.objects.remove(ob)
-    p, n, r, w, ao = [np.concatenate(ver[k]) for k in 'pnrwa']; tri = np.concatenate(tri)
-    # metres, feet on the ground, centred
-    ctr = np.array([0, base, J[0][2]]); p = (p - ctr) / 10; Jm = (J - ctr) / 10
-    if ((lambda e: (np.cross(p[e[:, 1]] - p[e[:, 0]], p[e[:, 2]] - p[e[:, 0]]) * n[e[:, 0]]).sum())(tri)) < 0: tri = tri[:, ::-1]
-    top4 = np.argsort(-w, 1)[:, :4]; tw = np.take_along_axis(w, top4, 1); tw /= tw.sum(1, keepdims=True); tw = np.round(tw * 255).astype(int); tw[:, 0] += 255 - tw.sum(1)
-    meta['chars'][name] = dict(sex=s, nv=len(p), ni=int(tri.size), height=round(float(p[:, 1].max()), 3), joints=np.round(Jm, 4).tolist(),
-        pos=put(np.round(p * 16000).astype('<i2')), nor=put(np.concatenate([np.round(n * 127), np.zeros((len(n), 1))], 1).astype('i1')),
-        info=put(np.stack([r, np.clip(ao, 0, 1) * 255], 1).astype('u1')), si=put(top4.astype('u1')), sw=put(tw.astype('u1')), idx=put(tri.astype('<u2')))
-    print(name, len(p), 'verts', len(tri), 'tris', 'h', p[:, 1].max(), 'ao', ao.mean().round(2)); prev.append((p, tri, r, ao))
+        return N, np.array([1 - sum(1 for d in dirs if d @ n > .05 and tree.ray_cast(Vector(p + n * .06), Vector(d), 2.2)[0]) / max(1, sum(1 for d in dirs if d @ n > .05)) for p, n in zip(q, N)])
+    base = P[:, 1].min() - .12; pcs = [(q, fl, r, w, *shade(q, fl)) for q, fl, r, w in out + eyes]
+    for lod, cut in ((0, 1), (1, .17)):
+      ver = {k: [] for k in 'pnrwa'}; tri = []; vo = 0
+      budget = {0: 1700, 1: 1100, 2: 700, 3: 420, 4: 420, 5: 999}
+      for q, fl, r, w, N, ao in pcs:
+          me = bpy.data.meshes.new('m'); me.from_pydata(q.tolist(), [], fl); ob = bpy.data.objects.new('m', me); bpy.context.collection.objects.link(ob)
+          nt = sum(len(f) - 2 for f in fl)
+          if nt > budget[r] * cut:
+              md = ob.modifiers.new('d', 'DECIMATE'); md.ratio = max(budget[r] * cut, 8) / nt; md.use_collapse_triangulate = True
+          ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); ev.calc_loop_triangles()
+          qv = np.array([v.co[:] for v in ev.vertices]); tr = np.array([t.vertices[:] for t in ev.loop_triangles])
+          from scipy.spatial import cKDTree
+          dd, ii = cKDTree(q).query(qv, 3); k = 1 / (dd + 1e-4); k /= k.sum(1, keepdims=True)
+          n = (N[ii] * k[..., None]).sum(1); n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
+          ver['p'].append(qv); ver['n'].append(n); ver['r'].append(np.full(len(qv), r)); ver['w'].append((w[ii] * k[..., None]).sum(1)); ver['a'].append((ao[ii] * k).sum(1)); tri.append(tr + vo); vo += len(qv)
+          bpy.data.objects.remove(ob)
+      p, n, r, w, ao = [np.concatenate(ver[k]) for k in 'pnrwa']; tri = np.concatenate(tri)
+      # metres, feet on the ground, centred
+      ctr = np.array([0, base, J[0][2]]); p = (p - ctr) / 10; Jm = (J - ctr) / 10
+      if ((lambda e: (np.cross(p[e[:, 1]] - p[e[:, 0]], p[e[:, 2]] - p[e[:, 0]]) * n[e[:, 0]]).sum())(tri)) < 0: tri = tri[:, ::-1]
+      top4 = np.argsort(-w, 1)[:, :4]; tw = np.take_along_axis(w, top4, 1); tw /= tw.sum(1, keepdims=True); tw = np.round(tw * 255).astype(int); tw[:, 0] += 255 - tw.sum(1)
+      rec = dict(sex=s, nv=len(p), ni=int(tri.size), height=round(float(p[:, 1].max()), 3), joints=np.round(Jm, 4).tolist(),
+          pos=put(np.round(p * 16000).astype('<i2')), nor=put(np.concatenate([np.round(n * 127), np.zeros((len(n), 1))], 1).astype('i1')),
+          info=put(np.stack([r, np.clip(ao, 0, 1) * 255], 1).astype('u1')), si=put(top4.astype('u1')), sw=put(tw.astype('u1')), idx=put(tri.astype('<u2')))
+      meta['chars'].setdefault(name, {}).update({'lod': rec} if lod else rec); print(name, lod, len(p), 'verts', len(tri), 'tris', 'h', p[:, 1].max(), 'ao', ao.mean().round(2)); lod or prev.append((p, tri, r, ao))
 open(f'{OUT}/people.bin', 'wb').write(blob); json.dump(meta, open(f'{OUT}/people.json', 'w'), separators=(',', ':')); print(len(blob))
 if len(sys.argv) > 3:
     cols = [(.75, .5, .4), (.25, .3, .4), (.12, .13, .2), (.05, .05, .05), (.1, .06, .03), (.9, .9, .9)]

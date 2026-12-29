@@ -1,9 +1,9 @@
 // Loose street objects: bins, bags, boxes, leaves, abandoned cars, street lamps.
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { collide, groundY, type Chunk, type Lamp } from "./city";
+import { collide, groundY, seen, type Chunk, type Lamp } from "./city";
 import type { CarBody } from "./crowd";
-import { U, patch } from "./materials";
+import { U, lit, patch } from "./materials";
 import { clamp, damp, rng, smooth } from "./util";
 
 type C = [number, number, number];
@@ -52,6 +52,8 @@ function saloon(): { body: THREE.BufferGeometry; trim: THREE.BufferGeometry } {
   return { body: mergeGeometries(parts)!, trim: mergeGeometries(tr)! };
 }
 
+/** Uploads only the instances in use. */
+function send(m: THREE.InstancedMesh) { for (const [a, k] of [[m.instanceMatrix, 16], [m.instanceColor, 3]] as const) if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, m.count) * k); a.needsUpdate = true; } }
 const NL = 420, MAXL = 220, dummy = new THREE.Object3D(), mtx = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), tq = new THREE.Quaternion(), tv = new THREE.Vector3();
 export class Props {
   private defs = shapes(); private mesh: Record<string, THREE.InstancedMesh> = {}; bodies: Body[] = []; wrecks: Wreck[] = []; lamps: LampState[] = []; private known = new Set<Chunk>(); private felled = new Map<string, LampState>();
@@ -59,16 +61,18 @@ export class Props {
   private leaf: THREE.InstancedMesh; private L = { p: new Float32Array(NL * 3), v: new Float32Array(NL * 3), r: new Float32Array(NL * 3), w: new Float32Array(NL * 3), s: new Float32Array(NL), awake: new Float32Array(NL) };
   constructor(scene: THREE.Scene, private ev: PropEvents) {
     const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number, shadow = true) => { const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.castShadow = shadow; o.receiveShadow = true; scene.add(o); return o; };
-    for (const [k, d] of Object.entries(this.defs)) { const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: d.rough, metalness: k === "can" ? 0.6 : 0, envMapIntensity: 0.9, side: k === "cone" ? THREE.DoubleSide : THREE.FrontSide }); this.mesh[k] = inst(d.g, m, d.n, d.m >= 1); this.mesh[k]!.setColorAt(0, new THREE.Color()); }
-    const mt = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.6 }), c: C = [0.1, 0.12, 0.12];
+    for (const [k, d] of Object.entries(this.defs)) { const m = lit(new THREE.MeshLambertMaterial({ vertexColors: true, side: k === "cone" ? THREE.DoubleSide : THREE.FrontSide })); this.mesh[k] = inst(d.g, m, d.n, d.m >= 1); this.mesh[k]!.setColorAt(0, new THREE.Color()); }
+    const mt = lit(new THREE.MeshLambertMaterial({ vertexColors: true })), c: C = [0.1, 0.12, 0.12];
     const pole = mergeGeometries([cyl(0.09, 0.12, 0.7, c, T(0, 0.35, 0), 10), cyl(0.045, 0.07, 4.6, c, T(0, 3, 0), 10), cyl(0.11, 0.11, 0.04, c, T(0, 0.72, 0), 10), cyl(0.03, 0.035, 1.1, c, T(0, 5.25, 0.5, 1.25), 8), box(0.24, 0.1, 0.55, c, T(0, 5.38, 1.12, -0.08)), cyl(0.07, 0.07, 0.03, c, T(0, 4.5, 0), 10)])!;
-    this.lp = inst(pole, mt, MAXL); const hm = patch(new THREE.MeshStandardMaterial({ color: 0x201810, emissive: 0xffa050, emissiveIntensity: 14 }), "lamphead", (s) => { s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "#ifdef USE_INSTANCING_COLOR\n#endif\ntotalEmissiveRadiance*=vColor.r;"); }); this.lh = inst(tint(new THREE.BoxGeometry(0.19, 0.035, 0.46), [1, 1, 1], T(0, 5.32, 1.13, -0.08)), hm, MAXL, false); (hm as THREE.MeshStandardMaterial).vertexColors = true; this.lh.setColorAt(0, new THREE.Color());
-    const s = saloon(); this.wb = inst(s.body, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.25 }), 60); this.wt = inst(s.trim, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, envMapIntensity: 1.4 }), 60); this.wb.setColorAt(0, new THREE.Color());
+    this.lp = inst(pole, mt, MAXL); const hm = patch(new THREE.MeshLambertMaterial({ color: 0x201810, emissive: 0xffa050, emissiveIntensity: 14 }), "lamphead", (s) => { s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "#ifdef USE_INSTANCING_COLOR\n#endif\ntotalEmissiveRadiance*=vColor.r;"); }); this.lh = inst(tint(new THREE.BoxGeometry(0.19, 0.035, 0.46), [1, 1, 1], T(0, 5.32, 1.13, -0.08)), hm, MAXL, false); (hm as THREE.MeshLambertMaterial).vertexColors = true; this.lh.setColorAt(0, new THREE.Color());
+    const s = saloon(); this.wb = inst(s.body, lit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.2 })), 60); this.wt = inst(s.trim, lit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, envMapIntensity: 1.4 })), 60); this.wb.setColorAt(0, new THREE.Color());
     // leaves and scraps of paper
     const lg = new THREE.PlaneGeometry(1, 0.62, 2, 1); { const p = lg.attributes.position!; for (let i = 0; i < p.count; i++) p.setZ(i, Math.abs(p.getX(i)) * 0.35); lg.computeVertexNormals(); }
-    const lm = patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.5 }), "leaf", (q) => { q.vertexShader = q.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vL;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvL=uv*2.-1.;"); q.fragmentShader = q.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vL;").replace("#include <color_fragment>", "#include <color_fragment>\nif(vColor.b<.3){ float w=(1.-vL.x*vL.x)*(.95-.25*vL.x); if(abs(vL.y)>w) discard; diffuseColor.rgb*=.75+.5*smoothstep(.0,.12,abs(vL.y)); }"); });
+    const lm = patch(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), "leaf", (q) => { q.vertexShader = q.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vL;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvL=uv*2.-1.;"); q.fragmentShader = q.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vL;").replace("#include <color_fragment>", "#include <color_fragment>\nif(vColor.b<.3){ float w=(1.-vL.x*vL.x)*(.95-.25*vL.x); if(abs(vL.y)>w) discard; diffuseColor.rgb*=.75+.5*smoothstep(.0,.12,abs(vL.y)); }"); });
     this.leaf = inst(lg, lm, NL, false); this.leaf.count = NL; const r = rng(4), pal: C[] = [[0.42, 0.2, 0.05], [0.5, 0.3, 0.07], [0.3, 0.13, 0.04], [0.45, 0.38, 0.1], [0.24, 0.17, 0.08]]; for (let i = 0; i < NL; i++) { const paper = i % 9 === 0; this.L.s[i] = paper ? 0.2 + r() * 0.08 : 0.075 + r() * 0.06; const p = pal[Math.floor(r() * 5)]!; this.leaf.setColorAt(i, paper ? new THREE.Color(0.62, 0.6, 0.55) : new THREE.Color(...p)); this.L.p[i * 3 + 1] = -99; }
   }
+  private n = NL;
+  quality(leaves: number) { this.n = this.leaf.count = Math.min(NL, leaves); }
   clear() { this.bodies = []; this.wrecks = []; this.lamps = []; this.known.clear(); this.felled.clear(); for (let i = 0; i < NL; i++) this.L.p[i * 3 + 1] = -99; }
   sync(chunks: Map<string, Chunk>, cx: number, cz: number) {
     const live = new Set(chunks.values()); this.bodies = this.bodies.filter((b) => live.has(b.chunk)); this.wrecks = this.wrecks.filter((w) => live.has(w.chunk));
@@ -104,33 +108,33 @@ export class Props {
           const v2 = b.vx * b.vx + b.vz * b.vz; if (v2 < 2.5) { let k = 0; for (let i = 1; i < 3; i++) if (Math.abs(ys[i]!) > Math.abs(ys[k]!)) k = i; const ax = tv.set(m[k * 4]!, m[k * 4 + 1]!, m[k * 4 + 2]!).multiplyScalar(Math.sign(ys[k]!)); const c = ax.clone().cross(new THREE.Vector3(0, 1, 0)); b.w.lerp(c.multiplyScalar(9), 1 - Math.exp(-10 * dt)); if (v2 < 0.02 && c.lengthSq() < 0.02 && hit < 0.4) { b.awake = false; b.w.set(0, 0, 0); b.vx = b.vz = b.vy = 0; } }
         }
       }
-      const i = (cnt[b.type] = (cnt[b.type] ?? 0) + 1) - 1, me = this.mesh[b.type]!; mtx.compose(tv.set(b.x, b.y, b.z), b.q, one); me.setMatrixAt(i, mtx); me.setColorAt(i, b.col);
+      if (!seen(b.x, b.z, d.m > 3 ? 4 : 1.5)) continue; const i = (cnt[b.type] = (cnt[b.type] ?? 0) + 1) - 1, me = this.mesh[b.type]!; mtx.compose(tv.set(b.x, b.y, b.z), b.q, one); me.setMatrixAt(i, mtx); me.setColorAt(i, b.col);
     }
-    for (const [k, me] of Object.entries(this.mesh)) { me.count = cnt[k] ?? 0; me.instanceMatrix.needsUpdate = true; if (me.instanceColor) me.instanceColor.needsUpdate = true; }
+    for (const [k, me] of Object.entries(this.mesh)) { me.count = cnt[k] ?? 0; send(me); }
     // --- abandoned cars: heavy, but they give way
-    this.wrecks.forEach((w, i) => {
+    let wn = 0; this.wrecks.forEach((w) => {
       w.cd -= dt; const dx = w.x - car.x, dz = w.z - car.z; if (dx * dx + dz * dz < 30) for (const a of [1.4, 0, -1.4]) for (const b of [1.35, 0, -1.35]) {
         const px = w.x + Math.sin(w.yaw) * b, pz = w.z + Math.cos(w.yaw) * b, qx = car.x + fx * a, qz = car.z + fz * a, ex = px - qx, ez = pz - qz, l = Math.hypot(ex, ez), o = 1.76 - l; if (o <= 0 || l < 1e-3) continue;
         const nx = ex / l, nz = ez / l, rv = (car.vx - w.vx) * nx + (car.vz - w.vz) * nz; w.x += nx * o * 0.35; w.z += nz * o * 0.35; push(-nx * o * 0.65, -nz * o * 0.65); if (rv > 0) { w.vx += nx * rv * 0.55; w.vz += nz * rv * 0.55; w.w += b * (Math.cos(w.yaw) * nx - Math.sin(w.yaw) * nz) * rv * 0.18; shove(1 - Math.min(0.5, rv * 0.035)); if (w.cd < 0 && rv > 1.5) { w.cd = 0.5; this.ev.carHit(rv, (px + qx) / 2, (pz + qz) / 2); } }
       }
       const f = Math.exp(-3.2 * dt); w.x += w.vx * dt; w.z += w.vz * dt; w.yaw += w.w * dt; w.vx *= f; w.vz *= f; w.w *= f; for (const b of [1.35, -1.35]) { const p = { x: w.x + Math.sin(w.yaw) * b, z: w.z + Math.cos(w.yaw) * b }, q = { ...p }; if (collide(q, 0.86)) { w.x += q.x - p.x; w.z += q.z - p.z; } }
-      const hy = (groundY(w.x + Math.cos(w.yaw) * 0.76, w.z - Math.sin(w.yaw) * 0.76) - groundY(w.x - Math.cos(w.yaw) * 0.76, w.z + Math.sin(w.yaw) * 0.76)) / 1.52, y = (groundY(w.x + Math.cos(w.yaw) * 0.76, w.z - Math.sin(w.yaw) * 0.76) + groundY(w.x - Math.cos(w.yaw) * 0.76, w.z + Math.sin(w.yaw) * 0.76)) / 2;
+      if (!seen(w.x, w.z, 6)) return; const i = wn++; const hy = (groundY(w.x + Math.cos(w.yaw) * 0.76, w.z - Math.sin(w.yaw) * 0.76) - groundY(w.x - Math.cos(w.yaw) * 0.76, w.z + Math.sin(w.yaw) * 0.76)) / 1.52, y = (groundY(w.x + Math.cos(w.yaw) * 0.76, w.z - Math.sin(w.yaw) * 0.76) + groundY(w.x - Math.cos(w.yaw) * 0.76, w.z + Math.sin(w.yaw) * 0.76)) / 2;
       dummy.position.set(w.x, y, w.z); dummy.rotation.set(0, w.yaw, hy, "YXZ"); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); this.wb.setMatrixAt(i, dummy.matrix); this.wt.setMatrixAt(i, dummy.matrix); this.wb.setColorAt(i, w.col);
     });
-    this.wb.count = this.wt.count = this.wrecks.length; this.wb.instanceMatrix.needsUpdate = this.wt.instanceMatrix.needsUpdate = true; this.wb.instanceColor!.needsUpdate = true;
+    this.wb.count = this.wt.count = wn; send(this.wb); send(this.wt);
     // --- lamps
     const hp = new THREE.Vector3(), lc = new THREE.Color();
-    this.lamps.forEach((s, i) => {
+    let ln = 0; this.lamps.forEach((s) => {
       const dx = s.l.x - car.x, dz = s.l.z - car.z; if (!s.down && dx * dx + dz * dz < 9) { const lx = dx * fz - dz * fx, lz = dx * fx + dz * fz; if (Math.abs(lx) < car.hw + 0.1 && Math.abs(lz) < car.hl + 0.1) { if (sp > 3.5) { s.down = true; s.fx = car.vx / sp; s.fz = car.vz / sp; s.v = 0.8 + sp * 0.06; this.felled.set(s.l.key, s); this.ev.lamp(s.l.x, s.l.z); shove(0.82); } else { const k = car.hl + 0.1 - Math.abs(lz); push(-fx * k * Math.sign(lz), -fz * k * Math.sign(lz)); shove(0.3); } } }
       if (s.down && s.a < 1.5) { s.v += Math.sin(s.a + 0.15) * 5 * dt; s.a += s.v * dt; if (s.a >= 1.5) { s.a = 1.5; s.v = 0; } }
-      dummy.position.set(s.l.x, 0.05, s.l.z); dummy.scale.set(1, 1, 1); dummy.quaternion.setFromAxisAngle(tv.set(0, 1, 0), Math.atan2(s.l.dx, s.l.dz)); if (s.a) dummy.quaternion.premultiply(tq.setFromAxisAngle(tv.set(s.fz, 0, -s.fx).normalize(), s.a)); dummy.updateMatrix(); this.lp.setMatrixAt(i, dummy.matrix); this.lh.setMatrixAt(i, dummy.matrix); const k = this.head(s, hp); lc.setRGB(k, k, k); this.lh.setColorAt(i, lc);
+      if (!seen(s.l.x, s.l.z, 7)) return; const i = ln++; dummy.position.set(s.l.x, 0.05, s.l.z); dummy.scale.set(1, 1, 1); dummy.quaternion.setFromAxisAngle(tv.set(0, 1, 0), Math.atan2(s.l.dx, s.l.dz)); if (s.a) dummy.quaternion.premultiply(tq.setFromAxisAngle(tv.set(s.fz, 0, -s.fx).normalize(), s.a)); dummy.updateMatrix(); this.lp.setMatrixAt(i, dummy.matrix); this.lh.setMatrixAt(i, dummy.matrix); const k = this.head(s, hp); lc.setRGB(k, k, k); this.lh.setColorAt(i, lc);
     });
-    this.lp.count = this.lh.count = this.lamps.length; this.lp.instanceMatrix.needsUpdate = this.lh.instanceMatrix.needsUpdate = true; if (this.lh.instanceColor) this.lh.instanceColor.needsUpdate = true;
+    this.lp.count = this.lh.count = ln; send(this.lp); send(this.lh);
     // --- leaves
     const { p, v, r, w, s, awake } = this.L, gust = Math.max(0, Math.sin(U.uTime.value * 0.37) * Math.sin(U.uTime.value * 0.23 + 1) - 0.35) * 4;
-    for (let i = 0; i < NL; i++) {
-      const a = i * 3; let dx = p[a]! - car.x, dz = p[a + 2]! - car.z; const f = dx * fx + dz * fz;
-      if (p[a + 1]! < -50 || dx * dx + dz * dz > 46 * 46 || f < -20) { // reuse behind the car, ahead of it
+    let moved = false; for (let i = 0; i < this.n; i++) {
+      const a = i * 3; let fresh = false, dx = p[a]! - car.x, dz = p[a + 2]! - car.z; const f = dx * fx + dz * fz;
+      if (p[a + 1]! < -50 || dx * dx + dz * dz > 46 * 46 || f < -20) { fresh = true; // reuse behind the car, ahead of it
         const q = { x: 0, z: 0 }; const first = p[a + 1]! < -50; const d = first ? 2 + Math.random() * 40 : 26 + Math.random() * 18, an = car.yaw + (Math.random() - 0.5) * (first ? 6 : 1.1); q.x = car.x + Math.sin(an) * d; q.z = car.z + Math.cos(an) * d; collide(q, 0.15 + Math.random() * 0.8); p[a] = q.x; p[a + 2] = q.z; p[a + 1] = groundY(q.x, q.z) + 0.012; v[a] = v[a + 1] = v[a + 2] = 0; r[a] = -Math.PI / 2 + (Math.random() - 0.5) * 0.3; r[a + 1] = Math.random() * 6.28; r[a + 2] = 0; awake[i] = 0; w[a] = w[a + 1] = w[a + 2] = 0; dx = q.x - car.x; dz = q.z - car.z;
       }
       const lx = dx * fz - dz * fx, near = Math.abs(lx) < 2.1 && f > -4.6 && f < 2.6 && p[a + 1]! < 2.2;
@@ -140,8 +144,8 @@ export class Props {
         const dr = Math.exp(-1.7 * dt), t = U.uTime.value * 3 + i; v[a] = v[a]! * dr + (wind.x * (0.5 + gust) + Math.sin(t) * 1.4) * dt; v[a + 2] = v[a + 2]! * dr + (wind.y * (0.5 + gust) + Math.cos(t * 0.8) * 1.4) * dt; v[a + 1] = v[a + 1]! * Math.exp(-2.4 * dt) - 3.4 * dt + Math.sin(t * 1.7) * dt; const q = { x: p[a]! + v[a]! * dt, z: p[a + 2]! + v[a + 2]! * dt }; if (collide(q, 0.1)) { v[a]! *= 0.3; v[a + 2]! *= 0.3; } p[a] = q.x; p[a + 2] = q.z; p[a + 1]! += v[a + 1]! * dt; for (let k = 0; k < 3; k++) { r[a + k]! += w[a + k]! * dt; w[a + k]! *= Math.exp(-0.7 * dt); }
         const g = groundY(q.x, q.z) + 0.012; if (p[a + 1]! < g) { p[a + 1] = g; v[a + 1] = 0; const fr = Math.exp(-6 * dt); v[a]! *= fr; v[a + 2]! *= fr; w[a] = w[a + 2] = 0; r[a] = damp(r[a]! % 6.283, -Math.PI / 2, 14, dt); r[a + 2] = damp(r[a + 2]! % 6.283, 0, 14, dt); if (v[a]! ** 2 + v[a + 2]! ** 2 < 0.02 && Math.abs(r[a]! + Math.PI / 2) < 0.1) awake[i] = 0; }
       }
-      dummy.position.set(p[a]!, p[a + 1]!, p[a + 2]!); dummy.rotation.set(r[a]!, r[a + 1]!, r[a + 2]!, "YXZ"); dummy.scale.setScalar(s[i]!); dummy.updateMatrix(); this.leaf.setMatrixAt(i, dummy.matrix);
+      if (!awake[i] && !fresh && !near) continue; moved = true; dummy.position.set(p[a]!, p[a + 1]!, p[a + 2]!); dummy.rotation.set(r[a]!, r[a + 1]!, r[a + 2]!, "YXZ"); dummy.scale.setScalar(s[i]!); dummy.updateMatrix(); this.leaf.setMatrixAt(i, dummy.matrix);
     }
-    this.leaf.instanceMatrix.needsUpdate = true; void cam; void smooth; void clamp;
+    if (moved) send(this.leaf); void cam; void smooth; void clamp;
   }
 }
