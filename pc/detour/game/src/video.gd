@@ -20,7 +20,7 @@ func setup(noise: Texture2D) -> void:
 	env.ssao_radius = 1.4; env.ssao_intensity = 2.2; env.ssao_light_affect = .15; env.ssil_radius = 6; env.ssil_intensity = 1.3; env.ssr_fade_in = .1; env.ssr_fade_out = 1.6; env.ssr_depth_tolerance = .35
 	env.sdfgi_use_occlusion = true; env.sdfgi_bounce_feedback = .45; env.sdfgi_cascades = 4; env.sdfgi_min_cell_size = .25; env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT; env.sdfgi_energy = 1.3; env.sdfgi_read_sky_light = true
 	var w := WorldEnvironment.new(); w.environment = env; add_child(w)
-	sun.light_color = Color(.62, .70, .88); sun.light_energy = .28; sun.rotation = Vector3(-.96, .65, 0); sun.light_angular_distance = 1.5; sun.shadow_enabled = true; sun.directional_shadow_max_distance = 90; sun.directional_shadow_blend_splits = true; sun.shadow_bias = .05; sun.shadow_normal_bias = 1.5; sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY; sun.light_volumetric_fog_energy = .4; add_child(sun)
+	sun.light_color = Color(.62, .70, .88); sun.light_energy = .28; sun.rotation = Vector3(-.96, .65, 0); sun.light_angular_distance = 1.5; sun.light_specular = 0; sun.shadow_enabled = true; sun.directional_shadow_max_distance = 90; sun.directional_shadow_blend_splits = true; sun.shadow_bias = .05; sun.shadow_normal_bias = 1.5; sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY; sun.light_volumetric_fog_energy = .4; add_child(sun)
 
 func flash(k: float) -> void:
 	sun.light_energy = .28 + k * 3.5; env.ambient_light_energy = 1.5 + k * 2.5
