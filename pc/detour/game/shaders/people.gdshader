@@ -1,14 +1,17 @@
 shader_type spatial;
+render_mode cull_disabled;
 // Skin, clothes, hair and blood of one person. CUSTOM0 keeps the position in the rest pose.
 #include "common.gdshaderinc"
 instance uniform vec4 skin : instance_index(0); // a = blood
 instance uniform vec4 top : instance_index(1); // a = seed
 instance uniform vec4 pants : instance_index(2); // a = infected
 instance uniform vec4 hair : instance_index(3); // a = pattern of the top
+instance uniform vec2 cut : instance_index(4) = vec2(0.); // height, side that is left
 uniform float mouth = 1.6;
 varying vec3 rest;
 void vertex() { rest = CUSTOM0.xyz; }
 void fragment() {
+	if (cut.y != 0. && (rest.y - cut.x - (texture(noise_tex, rest.xz * 2.).r - .5) * .16) * cut.y < 0.) discard;
 	int reg = int(COLOR.r * 8. + .5); float blood = skin.a, sd = top.a, zz = pants.a, pat = hair.a;
 	vec2 ru = vec2(rest.x + rest.z * .7, rest.y);
 	vec4 n1 = texture(noise_tex, ru * 1.1 + sd), n2 = texture(noise_tex, ru * 4.3 + sd * 3.), n3 = texture(noise_tex, ru * 17.);
@@ -38,4 +41,5 @@ void fragment() {
 	AO = COLOR.g; AO_LIGHT_AFFECT = .5;
 	ROUGHNESS = mix(rough, .34, w * .7); SPECULAR = .45; SSS_STRENGTH = sss;
 	if (reg > 4 && zz > .5) EMISSION = vec3(.9, .7, .3) * .06;
+	if (!FRONT_FACING) { ALBEDO = vec3(.17, .010, .008) * (.6 + n2.r); ROUGHNESS = .3; NORMAL = -NORMAL; SSS_STRENGTH = 0.; EMISSION = vec3(0.); }
 }

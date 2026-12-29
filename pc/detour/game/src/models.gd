@@ -5,7 +5,7 @@ static func json(path: String) -> Variant:
 	return JSON.parse_string(FileAccess.get_file_as_string(path))
 
 static func _part(d: PackedByteArray, m: Dictionary, names: Array, want: Callable, xf := Transform3D.IDENTITY) -> Array:
-	var p := PackedVector3Array(); var n := PackedVector3Array(); var c := PackedColorArray(); var x := PackedInt32Array(); var pos: int = m.pos; var nor: int = m.nor; var idx: int = m.idx
+	var p := PackedVector3Array(); var n := PackedVector3Array(); var c := PackedColorArray(); var x := PackedInt32Array(); var pos: int = m.pos; var nor: int = m.nor; var idx: int = m.idx; var k1: float = 1.0 / float(m.get("unit", 12000))
 	for g: Array in m.groups:
 		var mat := int(g[0])
 		if not want.call(names[mat]): continue
@@ -15,17 +15,18 @@ static func _part(d: PackedByteArray, m: Dictionary, names: Array, want: Callabl
 				var k: Variant = map.get(q)
 				if k == null:
 					k = p.size(); map[q] = k; var o := pos + q * 6; var e := nor + q * 4
-					p.append(xf * Vector3(d.decode_s16(o) / 12000.0, d.decode_s16(o + 2) / 12000.0, d.decode_s16(o + 4) / 12000.0)); n.append((xf.basis * Vector3(d.decode_s8(e), d.decode_s8(e + 1), d.decode_s8(e + 2))).normalized())
+					p.append(xf * Vector3(d.decode_s16(o), d.decode_s16(o + 2), d.decode_s16(o + 4)) * k1); n.append((xf.basis * Vector3(d.decode_s8(e), d.decode_s8(e + 1), d.decode_s8(e + 2))).normalized())
 					var a := .25 + .75 * d.decode_s8(e + 3) / 127.0; c.append(Color(a, a, a, mat / 255.0))
 				x.append(k)
 	var out := []; out.resize(Mesh.ARRAY_MAX); out[Mesh.ARRAY_VERTEX] = p; out[Mesh.ARRAY_NORMAL] = n; out[Mesh.ARRAY_COLOR] = c; out[Mesh.ARRAY_INDEX] = x; return out
 
 ## Dictionary with body, glass and wheel meshes and the car's measures.
-static func car() -> Dictionary:
-	var meta: Dictionary = json("res://models/car.json"); var d := FileAccess.get_file_as_bytes("res://models/car.bin"); var names: Array = meta.materials
+static func car(file := "car") -> Dictionary:
+	var meta: Dictionary = json("res://models/%s.json" % file); var d := FileAccess.get_file_as_bytes("res://models/%s.bin" % file); var names: Array = meta.materials
 	var solid := func(s: String) -> bool: return s != "glass"
 	var clear := func(s: String) -> bool: return s == "glass"
 	var st: Array = meta.steer; var out := {}
+	for k: String in meta.parts: meta.parts[k].unit = meta.get("unit", 12000)
 	var body := ArrayMesh.new(); body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.body, names, solid)); body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.steer, names, solid, Transform3D(Basis(Vector3.RIGHT, -.45), Vector3(st[0], st[1], st[2]))))
 	var glass := ArrayMesh.new(); glass.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.body, names, clear))
 	var wheel := ArrayMesh.new(); wheel.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _part(d, meta.parts.wheel, names, solid))

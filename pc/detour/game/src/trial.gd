@@ -42,3 +42,31 @@ func shots(g: Node, dir: String) -> void:
 	g.start(); g.auto = [0.0, 1.0, 0.0]
 	for i in 6: g.auto = [sin(i * 2.1) * .12, .75, 0.0]; await _frames(g, 70); await _save(g, dir, "drive%d" % i)
 	print("agents ", g.crowd.agents.size(), " dist ", g.st.dist, " hp ", g.st.hp); g.get_tree().quit()
+
+## Plays for a while without pictures: every car, every event, bridges and tunnels, the garage, the end of the game.
+func sim(g: Node, dir: String) -> void:
+	seed(int(OS.get_environment("SEED")) if OS.has_environment("SEED") else 5); var r := {}; var note := func(k: String, v: Variant) -> void: r[k] = v; print(k, " ", v)
+	g.ui.go("menu"); await _ticks(g, 30); g.ui.go("garage"); await _ticks(g, 3)
+	for i in 3:
+		for k in 3: g.ui._panel.open(k); await _ticks(g, 2)
+		g.ui._panel.turn(1); await _ticks(g, 3)
+	Save.v.coins = 99999; Save.v.guns = ["gun", "rocket", "blades"]; Save.v.cars = ["jeep", "saloon", "apc"]
+	for id: String in ["jeep", "saloon", "apc"]:
+		Save.v.car = id; g.mode = 0; g.reset(); while g._wait > 0: await _ticks(g, 1)
+		g.start(); var t: Town = g.city.town; var axis := t.z_street(2 if id == "saloon" else 1); g.car.reset(-46, axis); g.car.yaw = PI / 2; var calm := 0; var gain: int = g.st.gain; var low := 99.0; var high := -99.0; var worst := 0.0; var tilt := 0.0; var air := 0.0
+		for f in 60 * 40:
+			# keeps to one long street: the avenue with bridges and tunnels, or a plain one with ramps
+			var a := U.angle_diff(PI / 2, g.car.yaw); g.auto = [clampf(a * 1.6 + (g.car.z - axis) * .06, -1, 1), 1.0, 0.0]
+			if g.st.hp < 30: g.st.hp = g.st.max
+			if OS.has_environment("DBG") and f % 120 == 0: print(f, " ", snappedf(g.car.x, .1), " ", snappedf(g.car.z, .1), " y", snappedf(g.car.y, .1), " yaw", snappedf(g.car.yaw, .01), " v", snappedf(g.car.speed, .1), " ", g.events.kind, " m", g.mode, " w", g._wait, " a", g.car.air)
+			if f % 420 == 60: g.events.reset(); g.events.begin(["horde", "drop", "rescue", "giant", "dark", "mist", "burst"][(f / 420) % 7])
+			await _ticks(g, 1); low = minf(low, g.car.y); high = maxf(high, g.car.y); worst = maxf(worst, absf(g.car.body.position.y - t.ground(g.car.x, g.car.z, g.car.y))); tilt = maxf(tilt, absf(g.car._pitch)); air = maxf(air, g.car.air)
+			calm = calm + 1 if absf(g.car.speed) < .5 else 0
+			if calm > 180: calm = 0; g.car.reset(g.car.x + 12, axis); g.car.yaw = PI / 2; print("stuck at ", g.car.x, " ", id)
+		note.call(id, {dist = roundi(g.st.dist), kills = g.st.kills, gain = g.st.gain - gain, hp = roundi(g.st.hp), civ = g.st.civ, low = snappedf(low, .01), high = snappedf(high, .01), off_ground = snappedf(worst, .01), pitch = snappedf(tilt, .01), air = snappedf(air, .01), people = g.crowd.agents.size(), ammo = g.weapons.ammo})
+	g.hurt(9999); await _ticks(g, 260); note.call("over", [g.mode, g.ui.screen, snappedf(g.car.speed, .01)]); g.ui.home.emit(); while g._wait > 0: await _ticks(g, 1)
+	g.ui.go("story"); for i in 6: await _ticks(g, 3); g.ui._panel.turn(1)
+	await _ticks(g, 5); note.call("screen", g.ui.screen); g.get_tree().quit()
+
+func _ticks(g: Node, n: int) -> void:
+	for i in n: await g.get_tree().process_frame

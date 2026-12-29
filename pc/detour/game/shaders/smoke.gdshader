@@ -15,7 +15,12 @@ void vertex() {
 void fragment() {
 	vec2 v = UV * 2. - 1.; float r = length(v); if (r > 1.) discard;
 	float d = textureLod(depth_tex, SCREEN_UV, 0.).r; vec4 e = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2. - 1., d, 1.); float gap = VERTEX.z - e.z / e.w;
-	if (k.z > 1.5) {
+	if (k.z > 3.5) {
+		float n = texture(noise_tex, v * .22 + vec2(k.w, k.w - TIME * .5)).r * .55 + texture(noise_tex, v * .6 + vec2(k.w * 3., -TIME * .9)).g * .45;
+		float a = k.y * smoothstep(1., .1, r + (.5 - n) * 1.3) * clamp(gap * 1.6, 0., 1.);
+		if (k.z < 4.5) { ALBEDO = vec3(0.); EMISSION = mix(vec3(2.6, .42, .05), vec3(7., 3.4, 1.0), a * a) * a; ALPHA = a * .35; PREMUL_ALPHA_FACTOR = 1.; }
+		else { ALBEDO = vec3(.7, .10, .07); EMISSION = vec3(.55, .05, .03) * (.4 + .6 * a) * a; ALPHA = a; PREMUL_ALPHA_FACTOR = a; }
+	} else if (k.z > 1.5) {
 		if (k.z < 2.5) { ALBEDO = vec3(0.); EMISSION = vec3(9., 3.6, .8) * k.y * (1. - r); ALPHA = 0.; PREMUL_ALPHA_FACTOR = 1.; }
 		else { float a = k.y * smoothstep(1., .5, r + .3 * texture(noise_tex, v * .2 + k.w).r); ALBEDO = vec3(.10, .004, .004); ALPHA = a; PREMUL_ALPHA_FACTOR = a; ROUGHNESS = .3; }
 	} else {

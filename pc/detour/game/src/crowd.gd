@@ -4,7 +4,7 @@ extends Node3D
 
 enum { PEL, SPI, CHE, NEC, HEA, UAL, LAL, HAL, UAR, LAR, HAR, THL, CAL, FOL, THR, CAR_, FOR }
 const PARENT := [-1, PEL, SPI, CHE, NEC, CHE, UAL, LAL, CHE, UAR, LAR, PEL, THL, CAL, PEL, THR, CAR_]
-enum St { WALK, FLEE, WANDER, CHASE, ATTACK, CAUGHT, TURN, FLY, DOWN }
+enum St { WALK, FLEE, WANDER, CHASE, ATTACK, CAUGHT, WAIT, TURN, FLY, DOWN }
 const SKIN := [Color(.78, .56, .44), Color(.68, .47, .35), Color(.5, .33, .24), Color(.84, .64, .53), Color(.34, .22, .16)]
 const ZSKIN := [Color(.42, .46, .36), Color(.5, .48, .4), Color(.36, .4, .38)]
 const TOPS := [Color(.45, .1, .09), Color(.12, .2, .34), Color(.55, .52, .44), Color(.12, .13, .14), Color(.16, .28, .2), Color(.6, .42, .12), Color(.3, .22, .32), Color(.62, .6, .58), Color(.2, .32, .4)]
@@ -12,6 +12,8 @@ const PANTS := [Color(.1, .13, .2), Color(.09, .09, .1), Color(.27, .23, .17), C
 const HAIR := [Color(.05, .035, .025), Color(.14, .08, .04), Color(.35, .24, .12), Color(.3, .3, .3), Color(.22, .07, .03)]
 
 signal hit(a: Agent, speed: float)
+signal killed(a: Agent, how: StringName) ## shot, blast or cut
+signal rammed(a: Agent, speed: float) ## something too big to knock over
 signal scream(a: Agent, caught: bool)
 signal groan(a: Agent, attack: bool)
 signal claw(a: Agent)
@@ -19,6 +21,7 @@ signal step(a: Agent)
 signal turned(a: Agent)
 
 class Agent:
+	var hp := 100.0; var cut := Vector2.ZERO; var brute := false; var lure := false ## lure: belongs to a random event
 	var body: int; var male: bool; var zombie: bool; var state: int; var x: float; var y: float; var z: float; var yaw: float; var spd := 0.0; var want := 0.0; var phase: float; var t: float; var seed01: float; var runner: bool; var cw := 1
 	var vx := 0.0; var vy := 0.0; var vz := 0.0; var rx := 0.0; var ry := 0.0; var rz := 0.0; var wx := 0.0; var wy := 0.0; var wz := 0.0; var blood := 0.0; var scale := 1.0; var foe: Agent; var voice := 1.0; var dead := false; var crawl := false
 	var tx: float; var tz: float; var cd := 0.0; var nav := 0.0; var px: float; var pz: float; var free := true; var stuck := 0.0; var hold := 0.0; var danger := 0.0; var ax := 0.0; var az := 0.0; var h: PackedFloat32Array; var age := 0.0
@@ -32,6 +35,9 @@ var reach := 90.0
 var lod := 26.0
 var wrecks: Array = []
 var horn := false
+var blades := 0.0 ## how sharp the saws on the bumper are, 0 when there are none
+var blade_w := 0.0 ## how far they reach to the sides
+var gore := true
 var cam := Vector3.ZERO
 var cam_dir := Vector2(0, 1)
 var _defs: Array[Dictionary]
@@ -55,18 +61,59 @@ func _node(a: Agent) -> void:
 	var q: Array = free.pop_back(); a.skel = q[0]; a.mesh = q[1]; a.skel.visible = false; a.shown = false; _paint(a)
 
 func _release(a: Agent) -> void:
+	if a.skel == null: return
 	a.skel.visible = false; _pool[a.body].append([a.skel, a.mesh]); a.skel = null; a.mesh = null
 
 func _paint(a: Agent) -> void:
 	if not a.mesh: return
 	var r := U.Rng.new(int(a.seed01 * 1e9)); var s: Color = r.pick(ZSKIN if a.zombie else SKIN); var t: Color = r.pick(TOPS); var q: Color = r.pick(PANTS); var h: Color = r.pick(HAIR); var k := .7 if a.zombie else 1.0; r.next()
-	a.mesh.set_instance_shader_parameter("skin", Vector4(s.r, s.g, s.b, a.blood)); a.mesh.set_instance_shader_parameter("top", Vector4(t.r * k, t.g * k, t.b * k, fposmod(a.seed01 * 7.3, 1))); a.mesh.set_instance_shader_parameter("pants", Vector4(q.r * k, q.g * k, q.b * k, 1 if a.zombie else 0)); a.mesh.set_instance_shader_parameter("hair", Vector4(h.r, h.g, h.b, r.next()))
+	a.mesh.set_instance_shader_parameter("cut", a.cut); a.mesh.set_instance_shader_parameter("skin", Vector4(s.r, s.g, s.b, a.blood)); a.mesh.set_instance_shader_parameter("top", Vector4(t.r * k, t.g * k, t.b * k, fposmod(a.seed01 * 7.3, 1))); a.mesh.set_instance_shader_parameter("pants", Vector4(q.r * k, q.g * k, q.b * k, 1 if a.zombie else 0)); a.mesh.set_instance_shader_parameter("hair", Vector4(h.r, h.g, h.b, r.next()))
 
 func _make(x: float, z: float, zombie: bool) -> Agent:
 	var a := Agent.new(); a.body = _r.randi() % _defs.size(); a.male = _defs[a.body].male; a.zombie = zombie; a.state = St.WANDER if zombie else St.WALK; a.x = x; a.z = z; a.y = town.ground(x, z); a.yaw = _r.randf() * TAU; a.phase = _r.randf() * TAU; a.t = _r.randf() * 4; a.seed01 = _r.randf(); a.runner = zombie and _r.randf() < .16 + heat * .25; a.cw = 1 if _r.randf() < .5 else -1
 	a.blood = .25 + _r.randf() * .75 if zombie else 0.0; a.scale = .95 + _r.randf() * .1; a.voice = 1 + _r.randf() * 6; a.crawl = zombie and _r.randf() < .07; a.tx = x; a.tz = z; a.px = x; a.pz = z; a.h = PackedFloat32Array()
 	for q in 13: a.h.append(U.hash4(int(a.seed01 * 1e6), q))
 	_node(a); agents.append(a); return a
+
+## A giant that bullets wear down slowly.
+func giant(x: float, z: float) -> Agent:
+	var a := _make(x, z, true); a.brute = true; a.hp = 1500; a.scale = 1.55; a.runner = false; a.crawl = false; a.state = St.CHASE; a.blood = .9; _paint(a); return a
+
+## Someone who waits by the road and waves.
+func survivor(x: float, z: float) -> Agent:
+	var a := _make(x, z, false); a.state = St.WAIT; a.lure = true; return a
+
+func remove(a: Agent) -> void:
+	if a in agents: agents.erase(a); _release(a)
+
+## Damage from a gun. The dead fall the way the bullet flew.
+func shoot(a: Agent, dmg: float, dx: float, dz: float) -> void:
+	if a.dead or a.state >= St.TURN: return
+	a.hp -= dmg; a.blood = minf(1, a.blood + .12); _paint(a); a.spd *= .5 if not a.brute else .94
+	if a.hp <= 0: _throw(a, dx * 3, 1.2, dz * 3, 3); killed.emit(a, &"shot")
+
+func blast(x: float, z: float, r: float) -> int:
+	var n := 0
+	for a in agents.duplicate():
+		if not a.zombie or a.dead or a.state >= St.TURN: continue
+		var dx: float = a.x - x; var dz: float = a.z - z; var l := sqrt(dx * dx + dz * dz)
+		if l > r: continue
+		a.hp -= 700 * (1 - .6 * l / r); a.blood = 1
+		if a.hp > 0: _paint(a); continue
+		var f := (1.3 - l / r) * 9; l = maxf(l, .2); n += 1
+		if gore and l < r * .5 and randf() < .6: _slice(a, dx / l * f, dz / l * f, f * .8, .7 + randf() * .7)
+		else: _paint(a); _throw(a, dx / l * f, f * .7, dz / l * f, f)
+		killed.emit(a, &"blast")
+	return n
+
+func _throw(a: Agent, vx: float, vy: float, vz: float, spin: float) -> void:
+	a.state = St.FLY; a.t = 0; a.foe = null; a.vx = vx; a.vy = vy; a.vz = vz; a.wx = (_r.randf() - .3) * spin; a.wy = (_r.randf() - .5) * spin; a.wz = (_r.randf() - .5) * spin * .7
+
+## Cuts someone in two at a height of the rest pose. The lower half is a second body.
+func _slice(a: Agent, vx: float, vz: float, up: float, h: float) -> void:
+	a.cut = Vector2(h, 1); _paint(a); var b := Agent.new()
+	for k: String in ["body", "male", "zombie", "x", "y", "z", "yaw", "phase", "seed01", "scale", "blood", "h", "t"]: b.set(k, a.get(k))
+	b.cut = Vector2(h, -1); b.voice = 9; _node(b); agents.append(b); _throw(a, vx, maxf(1.5, up), vz, 9); _throw(b, vx * .55, up * .35, vz * .55, 3)
 
 func clear() -> void:
 	for a in agents: _release(a)
@@ -81,14 +128,14 @@ func _spot(cx: float, cz: float, dx: float, dz: float, near: float, far: float) 
 		var e := q.distance_to(Vector2(cx, cz))
 		if e < near or e > far + 25: continue
 		town.collide(q, .5)
-		if not town.hit: return q
+		if not town.hit and town.open(q.x, q.y): return q
 	return Vector2.INF
 
 func populate(car: Car, near: float, budget: int) -> void:
 	var fx := sin(car.yaw); var fz := cos(car.yaw); var keep: Array[Agent] = []
 	for a in agents:
 		var dx := a.x - car.x; var dz := a.z - car.z; var d := Vector2(dx, dz).length(); var f := (dx * fx + dz * fz) / maxf(d, .01)
-		if d < reach + 14 and not (d > 40 and f < -.2) and not (a.dead and a.t > 14 and f < .2): keep.append(a)
+		if a.lure and d < reach + 40 or d < reach + 14 and not (d > 40 and f < -.2) and not (a.dead and a.t > 14 and f < .2): keep.append(a)
 		else: _release(a)
 	agents = keep
 	while budget > 0 and agents.size() < limit:
@@ -125,7 +172,7 @@ func _open(a: Agent, dx: float, dz: float) -> void:
 func tick(dt: float, car: Car, active: bool) -> void:
 	_frame += 1; _time += dt; var n := agents.size(); var fx := sin(car.yaw); var fz := cos(car.yaw); var zombies: Array[Agent] = []; var humans: Array[Agent] = []; var grid := {}
 	for a in agents:
-		if a.dead or a.state == St.TURN: continue
+		if a.dead or a.state == St.TURN or a.state == St.WAIT: continue
 		if a.zombie: zombies.append(a)
 		else: humans.append(a)
 		if a.state != St.FLY:
@@ -136,18 +183,30 @@ func tick(dt: float, car: Car, active: bool) -> void:
 		var a := agents[i]; a.t += dt; a.cd -= dt; var cdx := car.x - a.x; var cdz := car.z - a.z; var cd := sqrt(cdx * cdx + cdz * cdz)
 		if a.state == St.FLY: _fly(a, dt); continue
 		if a.state == St.DOWN: var k := exp(-4 * dt); a.rx = U.damp(a.rx, a.wx, 9, dt); a.rz = U.damp(a.rz, 0, 9, dt); a.x += a.vx * dt; a.z += a.vz * dt; a.vx *= k; a.vz *= k; continue
+		if a.state == St.WAIT: a.yaw += clampf(U.angle_diff(atan2(cdx, cdz), a.yaw), -3 * dt, 3 * dt); a.spd = 0; a.phase += dt * 5
 		if a.state == St.TURN: # bitten: lies still, then gets up as one of them
 			if a.t > 3.4 and not a.zombie: a.zombie = true; a.blood = .8; a.runner = _r.randf() < .6; _paint(a); turned.emit(a)
 			a.rx = smoothstep(0, .7, a.t) * 1.5 if a.t < .7 else 1.5 * (1 - smoothstep(4, 5.4, a.t)) if a.t > 4 else 1.5
 			if a.t > 5.5: a.state = St.WANDER; a.rx = 0
 			continue
 		var lx := -cdx * fz + cdz * fx; var lz := -cdx * fx - cdz * fz # car space: x to the side, z forward
-		if active and absf(lx) < Car.HW + .24 and absf(lz) < Car.HL + .24:
-			if absf(car.speed) > 3.2:
-				var s := Vector2(car.vx, car.vz).length(); var side := (1.0 if lx >= 0 else -1.0) * absf(lx) / Car.HW * s * .32; a.state = St.FLY; a.t = 0; a.foe = null; a.vx = car.vx * (.75 + _r.randf() * .4) + fz * side; a.vz = car.vz * (.75 + _r.randf() * .4) - fx * side; a.vy = 1.6 + s * .2 * (.7 + _r.randf() * .6)
+		var level := absf(car.y - a.y) < 1.5; var saw := blades > 0 and a.zombie and lz > car.hl - .5 and lz < car.hl + .75 and absf(lx) < car.hw + .1 + blade_w
+		if active and level and (saw or absf(lx) < car.hw + .24 and absf(lz) < car.hl + .24):
+			if saw and a.brute:
+				a.hp -= blades * 420 * dt; a.blood = 1
+				if a.hp <= 0: _slice(a, car.vx, car.vz, 3, 1.1); killed.emit(a, &"cut"); continue
+			elif saw and car.speed > -1:
+				var w := Vector2(car.vx, car.vz); a.blood = 1; var o := (_r.randf() - .5) * 3
+				if gore: _slice(a, w.x * .55 + fz * o, w.y * .55 - fx * o, 1.5 + w.length() * .16, .75 + _r.randf() * .55)
+				else: _throw(a, w.x * .8 + fz * o, 3, w.y * .8 - fx * o, 6); _paint(a)
+				killed.emit(a, &"cut"); continue
+			if a.brute:
+				if a.cd < 0 and absf(car.speed) > 4: a.cd = .6; a.hp -= absf(car.speed) * 26 * sqrt(car.push); var sp := car.speed; car.shove(.35); rammed.emit(a, absf(sp)); if a.hp <= 0: _throw(a, car.vx * 2, 4, car.vz * 2, 5); killed.emit(a, &"ram"); continue
+			elif absf(car.speed) > 3.2:
+				var s := Vector2(car.vx, car.vz).length(); var side := (1.0 if lx >= 0 else -1.0) * absf(lx) / car.hw * s * .32; a.state = St.FLY; a.t = 0; a.foe = null; a.vx = car.vx * (.75 + _r.randf() * .4) + fz * side; a.vz = car.vz * (.75 + _r.randf() * .4) - fx * side; a.vy = 1.6 + s * .2 * (.7 + _r.randf() * .6)
 				a.wx = (_r.randf() - .3) * s * .9; a.wy = (_r.randf() - .5) * s * .8; a.wz = (_r.randf() - .5) * s * .7; a.blood = minf(1, a.blood + .45); _paint(a); hit.emit(a, s); continue
-			if absf(lx) / Car.HW > absf(lz) / Car.HL: var e := (Car.HW + .25 - absf(lx)) * (1.0 if lx >= 0 else -1.0); a.x += fz * e; a.z -= fx * e
-			else: var e := (Car.HL + .25 - absf(lz)) * (1.0 if lz >= 0 else -1.0); a.x += fx * e; a.z += fz * e
+			if absf(lx) / car.hw > absf(lz) / car.hl: var e := (car.hw + .25 - absf(lx)) * (1.0 if lx >= 0 else -1.0); a.x += fz * e; a.z -= fx * e
+			else: var e := (car.hl + .25 - absf(lz)) * (1.0 if lz >= 0 else -1.0); a.x += fx * e; a.z += fz * e
 		var tx := a.tx; var tz := a.tz; var turn := 3.0
 		if a.zombie:
 			var f := a.foe
@@ -157,10 +216,11 @@ func tick(dt: float, car: Car, active: bool) -> void:
 				for p in humans:
 					if p.state != St.FLY: var d := Vector2(p.x - a.x, p.z - a.z).length(); if d < best: best = d; a.foe = p
 				f = a.foe
-			var fd := Vector2(f.x - a.x, f.z - a.z).length() if f else 1e9; var gap := maxf(absf(lx) - Car.HW, absf(lz) - Car.HL)
-			if active and cd < (40.0 if horn else 26.0) and cd < fd + 4:
-				var qx := clampf(lx, -Car.HW, Car.HW); var qz := clampf(lz, -Car.HL, Car.HL); a.state = St.CHASE; tx = car.x + fz * qx + fx * qz; tz = car.z - fx * qx + fz * qz; a.want = .7 if a.crawl else 4.6 if a.runner else 1.7 + a.seed01 * .9
-				if gap < .75:
+			var fd := Vector2(f.x - a.x, f.z - a.z).length() if f else 1e9; var gap := maxf(absf(lx) - car.hw, absf(lz) - car.hl)
+			if active and (a.lure or a.brute or cd < (40.0 if horn else 26.0) and cd < fd + 4):
+				var qx := clampf(lx, -car.hw, car.hw); var qz := clampf(lz, -car.hl, car.hl); a.state = St.CHASE; tx = car.x + fz * qx + fx * qz; tz = car.z - fx * qx + fz * qz; a.want = .7 if a.crawl else 4.6 if a.runner else 1.7 + a.seed01 * .9
+				if a.brute: a.want = 3.3 + minf(2.2, cd * .05)
+				if gap < (1.1 if a.brute else .75) and level:
 					a.state = St.ATTACK; a.want = .2
 					if a.cd < 0: a.cd = .7 + _r.randf() * .5; claw.emit(a)
 			elif f:
@@ -179,6 +239,7 @@ func tick(dt: float, car: Car, active: bool) -> void:
 			if a.voice < 0:
 				a.voice = 2.5 + _r.randf() * 7
 				if cd < 34: groan.emit(a, a.state == St.CHASE or a.state == St.ATTACK)
+		elif a.state == St.WAIT: a.want = 0; tx = car.x; tz = car.z
 		elif a.state == St.CAUGHT:
 			a.want = 0
 			if a.t > 4: a.state = St.FLEE
@@ -227,7 +288,7 @@ func tick(dt: float, car: Car, active: bool) -> void:
 			var c := cos(w.yaw); var s := sin(w.yaw); var u := ex * c - ez * s; var v := ex * s + ez * c; var pu := 1.2 - absf(u); var pv := 2.5 - absf(v)
 			if pu <= 0 or pv <= 0: continue
 			var du := pu * signf(u) if pu < pv else signf(u) * mv * .8; var dv := 0.0 if pu < pv else pv * signf(v); a.x += du * c + dv * s; a.z += -du * s + dv * c
-		var q := town.collide(Vector2(a.x, a.z), .38)
+		var q := town.collide(Vector2(a.x, a.z), .38, a.y)
 		if town.hit:
 			var wn := town.n; a.x = q.x; a.z = q.y
 			if a.state == St.WANDER: a.t += dt * 6
@@ -239,15 +300,15 @@ func tick(dt: float, car: Car, active: bool) -> void:
 			a.stuck = 0; a.nav = 0
 			if a.state == St.WANDER: a.t = 99
 			elif a.state == St.WALK: a.cw = -a.cw; _corner(a)
-		var foot := floori(a.phase / PI); a.phase += maxf(gone, mv * .25) * (5.0 if a.crawl else 2.35 if a.spd > 3 else 3.9) / a.scale; a.y = U.damp(a.y, town.ground(a.x, a.z), 14, dt)
+		var foot := floori(a.phase / PI); a.phase += maxf(gone, mv * .25) * (5.0 if a.crawl else 2.35 if a.spd > 3 else 3.9) / a.scale; a.y = U.damp(a.y, town.ground(a.x, a.z, a.y), 14, dt)
 		if cd < 20 and a.spd > 2.4 and floori(a.phase / PI) != foot: step.emit(a)
 
 func _fly(a: Agent, dt: float) -> void:
-	a.vy -= 13 * dt; a.x += a.vx * dt; a.y += a.vy * dt; a.z += a.vz * dt; a.rx += a.wx * dt; a.ry += a.wy * dt; a.rz += a.wz * dt; var q := town.collide(Vector2(a.x, a.z), .35)
+	a.vy -= 13 * dt; a.x += a.vx * dt; a.y += a.vy * dt; a.z += a.vz * dt; a.rx += a.wx * dt; a.ry += a.wy * dt; a.rz += a.wz * dt; var q := town.collide(Vector2(a.x, a.z), .35, a.y)
 	if town.hit:
 		var d := a.vx * town.n.x + a.vz * town.n.y; a.x = q.x; a.z = q.y
 		if d < 0: a.vx -= 1.4 * d * town.n.x; a.vz -= 1.4 * d * town.n.y
-	var g := town.ground(a.x, a.z)
+	var g := town.ground(a.x, a.z, a.y)
 	if a.y < g:
 		a.y = g
 		if a.vy < -3: a.vy *= -.28; a.vx *= .6; a.vz *= .6; a.wx *= .4; a.wy *= .4; a.wz *= .4
@@ -280,6 +341,8 @@ func _pose(a: Agent, bones: bool) -> void:
 			if a.state == St.TURN and a.t > 3: var q := sin(a.t * 26) * .15; e[CHE] = Vector3(q, q, 0); e[NEC] = Vector3(-q * 2, q, 0)
 		St.CAUGHT:
 			var q := tm * 11 + sd * 9; e[SPI] = Vector3(-.25 + sin(q) * .14, sin(q * .7) * .3, 0); e[CHE].x = -.15; e[HEA] = Vector3(-.5, sin(q * .6) * .5, 0); e[UAL] = Vector3(-1.9 + sin(q) * .5, 0, .5); e[UAR] = Vector3(-1.7 + cos(q) * .6, 0, -.5); e[LAL].x = -.9 + sin(q * 1.3) * .5; e[LAR].x = -.9 + cos(q * 1.2) * .5; e[THL].x = -.3; e[CAL].x = .5; e[THR].x = .2; e[CAR_].x = .5; hip = -.07
+		St.WAIT:
+			var q := sin(a.phase * 1.6); e[UAL] = Vector3(-2.7 + q * .25, 0, .35 + q * .3); e[UAR] = Vector3(-2.6 - q * .25, 0, -.35 + q * .3); e[LAL].x = -.4 + q * .3; e[LAR].x = -.4 - q * .3; e[SPI] = Vector3(-.05, 0, q * .08); hip = -.02 + absf(q) * .04
 		_:
 			if a.crawl and a.zombie:
 				lean = 1.42; hip = -.72; e[UAL] = Vector3(-2.5 + s * .6, 0, .3); e[UAR] = Vector3(-2.5 - s * .6, 0, -.3); e[LAL].x = -.7 - s * .5; e[LAR].x = -.7 + s * .5; e[NEC].x = -.6; e[HEA] = Vector3(-.45, sin(tm + sd * 9) * .3, 0); e[THL] = Vector3(.1 + s * .15, 0, .15); e[THR] = Vector3(.1 - s * .15, 0, -.15); e[CAL].x = .2; e[CAR_].x = .2

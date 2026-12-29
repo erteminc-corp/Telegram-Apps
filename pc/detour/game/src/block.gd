@@ -23,6 +23,7 @@ class Lamp:
 class Spawn:
 	var x: float
 	var z: float
+	var y := 0.0
 	var yaw: float
 	var type: StringName
 	var seed01: float
@@ -30,10 +31,14 @@ class Spawn:
 var i: int
 var j: int
 var rect: Vector4
+var reach: Vector4 ## rect and the bridge or tunnel that belongs to it
 var emitters: Array[Emitter] = []
 var lamps: Array[Lamp] = []
 var spawns: Array[Spawn] = []
 var cars: Array[Spawn] = []
+var kits: Array[Spawn] = [] ## repair boxes
+var glows: Array[Vector3] = [] ## lamps in tunnels and under bridges
+var town: Town
 var body: ArrayMesh
 var detail_mesh: ArrayMesh
 var metal_mesh: ArrayMesh
@@ -42,7 +47,7 @@ var ready := false
 
 var r: U.Rng
 var brick := Geo.new(); var plaster := Geo.new(); var concrete := Geo.new()
-var detail := Geo.new(); var metal := Geo.new(); var glass := Geo.new(); var sign := Geo.new(); var paving := Geo.new(); var paint := Geo.new(); var shadow := Geo.new()
+var detail := Geo.new(); var metal := Geo.new(); var glass := Geo.new(); var sign := Geo.new(); var paving := Geo.new(); var paint := Geo.new(); var shadow := Geo.new(); var road := Geo.new()
 
 func _init(ii: int, jj: int) -> void:
 	i = ii; j = jj
@@ -186,6 +191,7 @@ func _split(q: Vector4, lots: Array[Vector4]) -> void:
 
 func _manhole(x: float, z: float) -> void:
 	const N := 14
+	if not town.open(x, z): return
 	for k in N:
 		var a := k * TAU / N; var b := (k + 1) * TAU / N; var pa := Vector3(cos(a), 0, -sin(a)); var pb := Vector3(cos(b), 0, -sin(b)); var o := Vector3(x, 0, z)
 		for s: Vector4 in [Vector4(0, .1, .02, 1), Vector4(.1, .2, .014, .5), Vector4(.2, .27, .02, 1.1), Vector4(.27, .31, .012, .15), Vector4(.31, .4, .018, .9)]:
@@ -193,13 +199,14 @@ func _manhole(x: float, z: float) -> void:
 	_emit(Vector3(x, .05, z), Vector3.ZERO, 0, r.next())
 
 func _spawn(to: Array[Spawn], x: float, z: float, type: StringName, yaw: float) -> void:
+	if type != &"kit" and not town.open(x, z): return
 	var s := Spawn.new(); s.x = x; s.z = z; s.type = type; s.yaw = yaw; s.seed01 = r.next(); to.append(s)
 
 func _lamp(x: float, z: float, dx: float, dz: float, k: Vector4i) -> void:
 	var l := Lamp.new(); l.pos = Vector3(x, 0, z); l.dir = Vector3(dx, 0, dz); l.seed01 = r.next(); l.key = k; lamps.append(l)
 
 func build(town_seed: int, mats: Dictionary) -> void:
-	var town := Town.new(town_seed); r = U.Rng.new(int(U.hash4(i, j, 7, town_seed) * 4294967295.0)); var b := town.block(i, j); rect = b; glass.size2 = true
+	town = Town.new(town_seed); r = U.Rng.new(int(U.hash4(i, j, 7, town_seed) * 4294967295.0)); var b := town.block(i, j); rect = b; reach = town.extent(i, j); glass.size2 = true
 	var lots: Array[Vector4] = []; _split(b, lots)
 	for q in lots:
 		var kind := 0 if r.next() < .42 else 1 if r.next() < .7 else 2; var wall: Geo = [brick, plaster, concrete][kind]; var tint: Color = mul(r.pick([BRICK, PLASTER, CONCRETE][kind]), .85 + r.next() * .35); var floors := 2 + int(r.next() * r.next() * 5.5 + r.next() * 1.4)
@@ -225,9 +232,22 @@ func build(town_seed: int, mats: Dictionary) -> void:
 	for fw: Array in sides(o): var f: Geo.Frame = fw[0]; f.face(paving, 0, fw[1], 0, CURB, 0, Color(.62, .62, .6)); f.box(paving, 0, fw[1], CURB, CURB + .012, -.16, 0, Color(.95, .94, .9), false)
 	# streets owned by this block: the one below (z) and the one to the left (x)
 	var zc := town.z_street(j); var zw := town.z_width(j); var xc := town.x_street(i, j); var xw := town.x_width(i, j); var hz := zw / 2 - SW; var hx := xw / 2 - SW; var worn := Color(.62, .61, .56); var lx := o.z - o.x; var lz := o.w - o.y
+	var xl := xc - xw / 2; var xr := town.x_street(i + 1, j) - town.x_width(i + 1, j) / 2; var gray := Color.WHITE; road.flat(xl, xc + xw / 2, zc + zw / 2, b.w, 0, gray)
+	var holes := []; var hw := Town.BW + Town.WALL
+	for q: int in [i, i + 1]:
+		var kind := town.crossing(q, j); if kind == Town.UNDER: holes.append(q * Town.COL)
+	var from := xl
+	for h: float in holes:
+		var h0 := clampf(h - Town.RUN, xl, xr); var h1 := clampf(h + Town.RUN, xl, xr)
+		if h0 > from: road.flat(from, h0, zc - zw / 2, zc + zw / 2, 0, gray)
+		road.flat(h0, h1, zc - zw / 2, zc - hw, 0, gray); road.flat(h0, h1, zc + hw, zc + zw / 2, 0, gray); from = h1
+	if from < xr: road.flat(from, xr, zc - zw / 2, zc + zw / 2, 0, gray)
+	if town.crossing(i, j) != Town.NONE: _span(town.crossing(i, j), i * Town.COL, zc)
+	var kick := town.ramp(i, j)
+	if kick != Vector4.ZERO: _ramp(kick)
 	var x := o.x
 	while x < o.z - 1.5:
-		if r.next() < .86: paint.flat(x, x + 1.9, zc - .06, zc + .06, .008, worn)
+		if r.next() < .86 and town.span(x, zc, 2).x == 0: paint.flat(x, x + 1.9, zc - .06, zc + .06, .008, worn)
 		x += 4.2
 	var z := o.y
 	while z < o.w - 1.5:
@@ -261,10 +281,15 @@ func build(town_seed: int, mats: Dictionary) -> void:
 			for k in 3: _road(along, &"cone", t + k * .04, side * (.85 - k * .25), o, zc, hz, xc, hx)
 	if r.next() < .62: _spawn(cars, o.x + lx * (.2 + r.next() * .6), o.y - .35 if r.next() < .5 else zc - hz + .35, &"car", (PI / 2 if r.next() < .5 else -PI / 2) + (r.next() - .5) * .25)
 	if r.next() < .5: _spawn(cars, o.x - .35 if r.next() < .5 else xc - hx + .35, o.y + lz * (.25 + r.next() * .5), &"car", (0.0 if r.next() < .5 else PI) + (r.next() - .5) * .25)
+	if r.next() < .5: # a repair box, usually by the kerb
+		var side := 1.0 if r.next() < .5 else -1.0
+		if r.next() < .5: _kit(o.x + lx * (.1 + r.next() * .8), zc + side * (hz - .5 - r.next()), 0)
+		else: _kit(xc + side * (hx - .5 - r.next() * .6), o.y + lz * (.15 + r.next() * .7), 0)
+	if town.crossing(i, j) != Town.NONE: _kit(i * Town.COL + (r.next() - .5) * 8, zc + (r.next() - .5) * 3, Town.H if town.crossing(i, j) == Town.OVER else -Town.H)
 	body = ArrayMesh.new()
-	for k: StringName in [&"brick", &"plaster", &"concrete", &"glass", &"sign", &"paving", &"paint"]: _surface(body, get(k), mats[k])
+	for k: StringName in [&"road", &"brick", &"plaster", &"concrete", &"glass", &"sign", &"paving", &"paint"]: _surface(body, get(k), mats[k])
 	detail_mesh = ArrayMesh.new(); _surface(detail_mesh, detail, mats.detail); metal_mesh = ArrayMesh.new(); _surface(metal_mesh, metal, mats.metal); shadow_mesh = ArrayMesh.new(); _surface(shadow_mesh, shadow, mats.shadow)
-	brick = null; plaster = null; concrete = null; detail = null; metal = null; glass = null; sign = null; paving = null; paint = null; shadow = null; ready = true
+	brick = null; plaster = null; concrete = null; detail = null; metal = null; glass = null; sign = null; paving = null; paint = null; shadow = null; road = null; town = null; ready = true
 
 func _surface(m: ArrayMesh, g: Geo, mat: Material) -> void:
 	if g.x.is_empty(): return
@@ -277,3 +302,85 @@ func _at(along: bool, t: float, off: float, type: StringName, yaw: float, o: Vec
 func _road(along: bool, type: StringName, t: float, k: float, o: Vector4, zc: float, hz: float, xc: float, hx: float) -> void:
 	if along: _spawn(spawns, lerpf(o.x, o.z, t), zc + k * hz, type, r.next() * TAU)
 	else: _spawn(spawns, xc + k * hx, lerpf(o.y, o.w, t), type, r.next() * TAU)
+
+func _kit(x: float, z: float, y: float) -> void:
+	_spawn(kits, x, z, &"kit", r.next() * TAU); kits[-1].y = y
+
+## Any quad: a and b along its foot, then the two above. Turned to face its normal.
+static func _face(g: Geo, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color, top: Variant = null) -> void:
+	const K := 1.0 / 2.4
+	if (b - a).cross(d - a).dot(n) < 0: var t := a; a = b; b = t; t = c; c = d; d = t
+	var ax := Vector3.UP.cross(n).normalized() if absf(n.y) < .5 else Vector3.RIGHT; var uv := func(p: Vector3) -> Vector2: return Vector2(p.dot(ax), p.y if absf(n.y) < .5 else p.z) * K
+	var o := g.p.size(); g.quad(a, b, c, d, n, Vector4.ZERO, col, col if top == null else top)
+	for q in 4: g.u[o + q] = uv.call([a, b, c, d][q])
+
+## A bridge over the crossing, or an underpass below it.
+func _span(kind: int, cx: float, zc: float) -> void:
+	const B := Town.BW; const W := Town.WALL; const R := Town.RUN
+	var gap: float = Town.GAP[kind]; var c := Color(.62, .62, .60); var dark := Color(.34, .34, .33); var xs := []; var over := kind == Town.OVER; var P := func(x: float, y: float, z: float) -> Vector3: return Vector3(cx + x, y, zc + z)
+	for q in 15: xs.append(-R + (R - gap) * q / 14.0)
+	for q in range(1, 5): xs.append(lerpf(-gap, gap, q / 4.0))
+	for q in range(1, 15): xs.append(gap + (R - gap) * q / 14.0)
+	for q in xs.size() - 1:
+		var a: float = xs[q]; var b: float = xs[q + 1]; var ha := Town.profile(kind, absf(a)); var hb := Town.profile(kind, absf(b)); var inside := absf(a + b) / 2 < gap; var up := Vector3(ha - hb, b - a, 0).normalized()
+		_face(road, P.call(a, ha, B), P.call(b, hb, B), P.call(b, hb, -B), P.call(a, ha, -B), up, Color.WHITE)
+		for e: float in [-1.0, 1.0]:
+			var i0 := B * e; var i1 := (B + W) * e; var n := Vector3(0, 0, e); var ta := ha + .9 if over else .9; var tb := hb + .9 if over else .9
+			if over:
+				var la := ha - .5 if inside else 0.0; var lb := hb - .5 if inside else 0.0; _face(concrete, P.call(a, la, i1), P.call(b, lb, i1), P.call(b, tb, i1), P.call(a, ta, i1), n, mul(c, .8), c); _face(shadow, P.call(a, la, i0), P.call(b, lb, i0), P.call(b, tb, i0), P.call(a, ta, i0), n, Color.BLACK)
+				_face(concrete, P.call(a, ha, i0), P.call(b, hb, i0), P.call(b, tb, i0), P.call(a, ta, i0), -n, mul(c, .7), c); _face(detail, P.call(a, ha + .55, i1 + .01 * e), P.call(b, hb + .55, i1 + .01 * e), P.call(b, hb + .62, i1 + .01 * e), P.call(a, ha + .62, i1 + .01 * e), n, Color(.5, .4, .1))
+			elif inside:
+				_face(concrete, P.call(a, ha, i0), P.call(b, hb, i0), P.call(b, -.45, i0), P.call(a, -.45, i0), -n, mul(c, .7), mul(c, .55)); continue
+			else:
+				_face(concrete, P.call(a, ha, i0), P.call(b, hb, i0), P.call(b, .9, i0), P.call(a, .9, i0), -n, mul(c, .6), c); _face(concrete, P.call(a, 0, i1), P.call(b, 0, i1), P.call(b, .9, i1), P.call(a, .9, i1), n, mul(c, .8), c); _face(shadow, P.call(a, ha, i1), P.call(b, hb, i1), P.call(b, .9, i1), P.call(a, .9, i1), n, Color.BLACK)
+			_face(concrete, P.call(a, ta, i0), P.call(b, tb, i0), P.call(b, tb, i1), P.call(a, ta, i1), Vector3(up.x, up.y, 0) if over else Vector3.UP, mul(c, 1.1))
+		if over:
+			_face(shadow, P.call(a, ha - .1, B), P.call(b, hb - .1, B), P.call(b, hb - .1, -B), P.call(a, ha - .1, -B), up, Color.BLACK)
+			if inside: _face(concrete, P.call(a, ha - .5, B + W), P.call(b, hb - .5, B + W), P.call(b, hb - .5, -B - W), P.call(a, ha - .5, -B - W), Vector3.DOWN, dark)
+		if q % 2 == 0: _face(paint, P.call(a, ha + .012, .06), P.call(b, hb + .012, .06), P.call(b, hb + .012, -.06), P.call(a, ha + .012, -.06), up, Color(.62, .61, .56))
+	for s: float in [-1.0, 1.0]:
+		var x := gap * s; var n := Vector3(-s, 0, 0)
+		if over: # abutments, girders
+			_face(concrete, P.call(x, 0, -B - W), P.call(x, 0, B + W), P.call(x, Town.H - .5, B + W), P.call(x, Town.H - .5, -B - W), n, mul(c, .7), c); _face(shadow, P.call(x, 0, -B), P.call(x, 0, B), P.call(x, Town.H, B), P.call(x, Town.H, -B), n, Color.BLACK)
+		else: # portal
+			var y0 := -.45; var x1 := (gap + W) * s; _face(concrete, P.call(x1, y0, -B - W), P.call(x1, y0, B + W), P.call(x1, .9, B + W), P.call(x1, .9, -B - W), -n, c); _face(concrete, P.call(x, 0, -B - W), P.call(x, 0, B + W), P.call(x, .9, B + W), P.call(x, .9, -B - W), n, c); _face(concrete, P.call(x, .9, -B - W), P.call(x, .9, B + W), P.call(x1, .9, B + W), P.call(x1, .9, -B - W), Vector3.UP, mul(c, 1.1)); _face(concrete, P.call(x, y0, -B), P.call(x, y0, B), P.call(x1, y0, B), P.call(x1, y0, -B), Vector3.DOWN, dark)
+			for q in 12: var z0 := lerpf(-B, B, q / 12.0); var z1 := lerpf(-B, B, (q + 1) / 12.0); _face(detail, P.call(x1 + .01 * s, y0, z0), P.call(x1 + .01 * s, y0, z1), P.call(x1 + .01 * s, y0 + .32, z1), P.call(x1 + .01 * s, y0 + .32, z0), -n, Color(.62, .47, .06) if q % 2 else Color(.05, .05, .05))
+		for e: float in [-1.0, 1.0]: # noses of the parapets
+			var z := (B + W / 2) * e; var f := Geo.Frame.new(cx + R * s, zc + z, 0, 1, s, 0); f.box(concrete, -W / 2, W / 2, 0, .9, -.1, .02, c)
+			for q in 4: f.box(detail, -W / 2 - .02, W / 2 + .02, .12 + q * .19, .12 + q * .19 + .1, -.02, .04, Color(.55, .06, .04) if q % 2 else Color(.7, .7, .66))
+	if over:
+		for z: float in [-2.2, 0.0, 2.2]: var f := Geo.Frame.new(cx - gap, zc + z, 1, 0, 0, 1); f.box(concrete, 0, gap * 2, Town.H - .95, Town.H - .5, -.2, .2, dark)
+		for z: float in [-1.1, 1.1]: _tube(cx - 1.2, cx + 1.2, Town.H - .54, zc + z)
+	else:
+		var hw := B + W; road.flat(cx - gap, cx + gap, zc - hw, zc + hw, 0, Color.WHITE); _face(concrete, P.call(-gap, -.45, B), P.call(gap, -.45, B), P.call(gap, -.45, -B), P.call(-gap, -.45, -B), Vector3.DOWN, dark); shadow.flat(cx - gap, cx + gap, zc - hw, zc + hw, -.2, Color.BLACK)
+		for x: float in [-9.0, -3.0, 3.0, 9.0]: _tube(cx + x - .7, cx + x + .7, -.5, zc)
+		for z: float in [-B + .12, B - .12]: # pipes and kerbs along the walls
+			var f := Geo.Frame.new(cx - gap, zc + z, 1, 0, 0, 1); f.pipe(detail, Vector3(0, -1.0, 0), Vector3(gap * 2, -1.0, 0), .07, Color(.25, .12, .08)); f.pipe(detail, Vector3(0, -1.25, 0), Vector3(gap * 2, -1.25, 0), .04, Color(.2, .22, .22)); f.box(concrete, 0, gap * 2, -Town.H, -Town.H + .22, -.12, .12, mul(c, .8))
+
+## Fluorescent lamp under a ceiling; some are dead.
+func _tube(x0: float, x1: float, y: float, z: float) -> void:
+	var on := r.next() < .8; var f := Geo.Frame.new(x0, z, 1, 0, 0, 1); f.box(detail, -.05, x1 - x0 + .05, y - .06, y, -.12, .12, Color(.3, .3, .3))
+	_face(sign, Vector3(x0, y - .065, z + .07), Vector3(x1, y - .065, z + .07), Vector3(x1, y - .065, z - .07), Vector3(x0, y - .065, z - .07), Vector3.DOWN, Color(.9, .8, .55, 0) if on else Color(.02, .02, .02, 0))
+	if on: glows.append(Vector3((x0 + x1) / 2, y - .1, z))
+
+## Planks on a frame: something to jump from.
+func _ramp(k: Vector4) -> void:
+	const L := Town.RAMP; const T := Town.RAMP_H; const W := Town.RAMP_W
+	var u := Vector3(k.z, 0, k.w); var v := Vector3(k.w, 0, -k.z); var P := func(a: float, b: float, y: float) -> Vector3: return Vector3(k.x, 0, k.y) + u * a + v * b + Vector3(0, y, 0)
+	var nn := (Vector3.UP * L - u * T).normalized(); var f := Geo.Frame.new(0, 0, 1, 0, 0, 1)
+	for q in 7:
+		var b0 := lerpf(-W, W, q / 7.0) + .012; var b1 := lerpf(-W, W, (q + 1) / 7.0) - .012; var c := mul(Color(.40, .29, .17), .65 + r.next() * .6); var a0 := r.next() * .12
+		for e in 6:
+			var s0 := lerpf(a0, L, e / 6.0); var s1 := lerpf(a0, L, (e + 1) / 6.0); var cc := c
+			if e == 5: cc = Color(.62, .47, .06) if q % 2 else Color(.06, .06, .06)
+			_face(detail, P.call(s0, b0, T * s0 / L + .01), P.call(s0, b1, T * s0 / L + .01), P.call(s1, b1, T * s1 / L + .01), P.call(s1, b0, T * s1 / L + .01), nn, cc)
+		_face(detail, P.call(L, b0, T - .07), P.call(L, b1, T - .07), P.call(L, b1, T + .01), P.call(L, b0, T + .01), u, mul(c, .8))
+	for b: float in [-W + .06, 0.0, W - .06]:
+		f.pipe(metal, P.call(.3, b, .03), P.call(L - .03, b, T - .08), .05, Color(.22, .20, .17, 0), 4)
+		for a: float in [2.0, 3.6, L - .1]: f.pipe(metal, P.call(a, b, 0), P.call(a, b, T * a / L - .06), .045, Color(.2, .18, .15, 0), 4)
+		f.pipe(metal, P.call(2.0, b, .05), P.call(3.6, b, T * 3.6 / L - .06), .03, Color(.2, .18, .15, 0), 4)
+	for a: float in [2.0, 3.6, L - .1]: f.pipe(metal, P.call(a, -W + .06, .12), P.call(a, W - .06, .12), .04, Color(.2, .18, .15, 0), 4)
+	f.pipe(metal, P.call(L - .1, -W + .06, .1), P.call(L - .1, W - .06, T - .1), .03, Color(.2, .18, .15, 0), 4)
+	for b: float in [-W, W]: # skirts, so that nobody mistakes it for flat ground
+		_face(detail, P.call(.2, b, .0), P.call(L, b, T - .16), P.call(L, b, T), P.call(.2, b, .05), v * signf(b), Color(.55, .06, .04)); _face(detail, P.call(.2, b, .0), P.call(L, b, T - .16), P.call(L, b, T), P.call(.2, b, .05), -v * signf(b), Color(.3, .04, .03))
+	_face(shadow, P.call(0, -W, .0), P.call(0, W, .0), P.call(L, W, T - .05), P.call(L, -W, T - .05), nn, Color.BLACK)

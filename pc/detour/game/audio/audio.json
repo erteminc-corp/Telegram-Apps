@@ -22,7 +22,18 @@
   "thud": 3,
   "ui_move": 1,
   "ui_ok": 1,
-  "ui_back": 1
+  "ui_back": 1,
+  "mgun": 4,
+  "blast": 3,
+  "rocket": 1,
+  "empty": 1,
+  "loaded": 1,
+  "repair": 1,
+  "coin": 3,
+  "buy": 1,
+  "cut": 3,
+  "giant": 1,
+  "radio": 1
  },
  "loops": {
   "rain": 18.0,
@@ -45,6 +56,8 @@
   "heli": 6.0,
   "hum": 2.0,
   "music_danger": 96.0,
-  "horn": 1.0
+  "horn": 1.0,
+  "saw": 2.0,
+  "fire": 4.0
  }
 }

@@ -209,4 +209,28 @@ for s in (0, 1):
     root = np.repeat([36.71, 36.71, 38.89, 34.65], n // 4); f = np.round(root * T) / T; q = 2 * np.pi * np.cumsum(f * (1 + (.0006 if s else -.0006) * 0)) / R; bass = np.tanh(3 * (np.sin(q) + .6 * np.sin(2 * q + s) + .4 * np.sin(3 * q))) * (.35 + .65 * np.abs(np.sin(np.pi * t / beat))**.6); m += circ(bass, 30, 420) * .5
     ch.append(reverb(m, 1.6, .25, True, 3000, seed=31 + s))
 m = np.stack(ch); loop('music_danger', np.tanh(m / np.sqrt((m**2).mean()) * .19))
+# --- weapons, workshop, money
+g = np.random.default_rng(77); W = f'{AD}/attack/impact/'; met = sorted(glob.glob(W + 'shield_metal*.ogg')) + sorted(glob.glob(W + 'sling_metal*.ogg'))
+def many(name, xs, rms):
+    for i, x in enumerate(xs): ogg(f'{name}_{i}', norm(trim(x), rms))
+    idx[name] = len(xs)
+def gunshot(i): # short and dry: it is heard ten times a second
+    n = int(.42 * R); t = np.arange(n) / R; w = g.normal(size=n); y = w * np.exp(-t * 420) * 1.8 + filt(w, 'low', 2600) * np.exp(-t * 55) * 1.6 + np.sin(2 * np.pi * (150 * t - 210 * t**2)) * np.exp(-t * 30) * 1.7 + filt(w, 'low', 500) * np.exp(-t * 20)
+    k = int(.026 * R); y[k:] += np.sin(2 * np.pi * (2300 + i * 130) * t[:-k]) * np.exp(-t[:-k] * 95) * .14 + filt(w[:-k], 'high', 3000) * np.exp(-t[:-k] * 130) * .3; return reverb(np.tanh(y * 1.1), .5, .16, lp=3000, seed=40 + i)
+many('mgun', [gunshot(i) for i in range(4)], .15)
+def explosion(i):
+    n = int(3.4 * R); t = np.arange(n) / R; w = g.normal(size=n); y = w * np.exp(-t * 60) + filt(w, 'low', 900) * np.exp(-t * 6) * 2 + filt(w, 'low', 150) * np.exp(-t * 2.2) * 5 + np.sin(2 * np.pi * (70 * t - 26 * np.minimum(t, 1)**2)) * np.exp(-t * 4) * 2.4
+    for _ in range(60): p = int(g.uniform(.12, 1.6) * R); m = 1800; y[p:p + m] += g.normal(size=m) * np.exp(-np.arange(m) / g.uniform(60, 400)) * g.uniform(.05, .35) * np.exp(-p / R)
+    return reverb(np.tanh(y * .9), 2.4, .35, lp=2400, seed=50 + i)
+many('blast', [explosion(i) for i in range(3)], .26)
+n = int(1.5 * R); t = np.arange(n) / R; w = g.normal(size=n); many('rocket', [filt(w, 'band', [300, 4200]) * (np.exp(-t * 2.6) * (1 - np.exp(-t * 90))) * (1 + .4 * np.sin(2 * np.pi * 31 * t)) * 1.4 + filt(w, 'low', 300) * np.exp(-t * 9) * 3], .2)
+def tick(at, f, d, a=1., n=int(1.6 * R)): u = np.clip(np.arange(n) / R - at, 0, None); return (np.arange(n) / R >= at) * a * (np.sin(2 * np.pi * f * u) * np.exp(-u * d) + .7 * np.sin(2 * np.pi * f * 2.76 * u) * np.exp(-u * d * 1.6) + .5 * g.normal(size=n) * np.exp(-u * d * 5))
+many('empty', [tick(0, 900, 70) + tick(.16, 420, 40, 1.2) + tick(.42, 610, 50, .8)], .11); many('loaded', [tick(0, 380, 40, 1.2) + tick(.10, 760, 60) + tick(.30, 1150, 55, 1.3)], .12)
+many('repair', [sum(tick(k * .062, 1500 + 40 * (k % 3), 90, .6) for k in range(9)) + tick(.62, 988, 5, .8) + tick(.74, 1319, 4, .8)], .12) # ratchet, then two clear notes
+many('coin', [tick(0, 1700 + 90 * i, 22, .7, int(.5 * R)) + tick(.05, 2300 + 120 * i, 18, .8, int(.5 * R)) for i in range(3)], .08); many('buy', [sum(tick(k * .07, 1250 + 210 * k, 14, .8) for k in range(5)) + tick(.36, 330, 18, 1.4)], .12)
+flesh = sorted(glob.glob(W + 'flesh*.ogg')); many('cut', [np.convolve(speed(load(flesh[i]), 1.15), np.ones(4) / 4, 'same') / 1 + 0 for i in (0, 2, 4)], .2)
+n = 2 * R; t = np.arange(n) / R; y = sum(a * np.sin(2 * np.pi * f * t + p) for f, a, p in ((186, 1, 0), (372, .5, 1), (1490, .22, 2), (2235, .18, .4), (3352, .10, 3))) * (1 + .25 * np.sin(2 * np.pi * 26 * t)) + circ(g.normal(size=n), 1800, 7000) * .35; loop('saw', y / y.std() * .13)
+n = int(2.6 * R); t = np.arange(n) / R; f = np.cumsum(52 + 26 * np.exp(-t * 1.5) + 5 * np.sin(2 * np.pi * 9 * t)) / R; y = np.tanh(4 * (np.sin(2 * np.pi * f) + .7 * np.sin(4 * np.pi * f + 1) + .5 * np.sin(6 * np.pi * f))) * (1 + .5 * g.normal(size=n)); y = circ(y, 70, 1500) * np.sin(np.pi * np.minimum(1, t / 2.5))**.6; many('giant', [reverb(y, 1.6, .3, lp=1800)], .22)
+n = 4 * R; t = np.arange(n) / R; y = circ(g.normal(size=n), 60, 900) * (1 + .5 * np.sin(2 * np.pi * 3.25 * t) * np.sin(2 * np.pi * 1.25 * t)) + (g.random(n) > .9993) * g.normal(size=n) * 14; loop('fire', circ(y / y.std(), 60, 5000) * .13)
+n = int(1.1 * R); t = np.arange(n) / R; many('radio', [(np.sin(2 * np.pi * 1180 * t) * ((t > .12) & (t < .22)) + np.sin(2 * np.pi * 1480 * t) * ((t > .26) & (t < .38))) * .8 + filt(g.normal(size=n), 'band', [700, 3000]) * .25 * np.exp(-((t - .3) / .35)**2)], .09)
 json.dump({'clips': idx, 'loops': loops}, open(f'{OUT}/audio.json', 'w'), indent=1); print(idx, loops)

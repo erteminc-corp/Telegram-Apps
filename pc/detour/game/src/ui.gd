@@ -9,6 +9,8 @@ signal exit
 signal changed(key: String)
 signal restart
 signal sound(name: String)
+signal refit(car: String) ## the garage shows or changed a car
+signal story_done
 
 const INK := Color(.93, .92, .88)
 const DIM := Color(.62, .63, .64)
@@ -53,7 +55,8 @@ var screen := ""
 var film: ShaderMaterial
 var stats := {}
 var _film := ColorRect.new()
-var _hud := Control.new(); var _speed := Label.new(); var _unit := Label.new(); var _score := Label.new(); var _dist := Label.new(); var _hp := ColorRect.new(); var _hp_back := ColorRect.new(); var _toast := Label.new(); var _fps := Label.new()
+var gauges := Gauges.new()
+var _hud := Control.new(); var _speed := Label.new(); var _unit := Label.new(); var _score := Label.new(); var _dist := Label.new(); var _toast := Label.new(); var _fps := Label.new()
 var _panel: Control; var _note: Label; var _tab := 0; var _back := ""; var _binding: Row; var _toast_t := 0.0; var _focus := {}
 var _veil := ColorRect.new(); var _veil_text := Label.new()
 
@@ -78,9 +81,9 @@ func _label(l: Label, size: int, col: Color, preset: int, off: Vector2) -> Label
 
 func _build_hud() -> void:
 	_hud.set_anchors_preset(Control.PRESET_FULL_RECT); _hud.mouse_filter = Control.MOUSE_FILTER_IGNORE; root.add_child(_hud); _hud.visible = false
-	for q: Array in [[_score, 46, INK, Control.PRESET_TOP_LEFT, Vector2(48, 30)], [_dist, 24, DIM, Control.PRESET_TOP_LEFT, Vector2(50, 92)], [_speed, 92, INK, Control.PRESET_BOTTOM_RIGHT, Vector2(-48, -62)], [_unit, 24, DIM, Control.PRESET_BOTTOM_RIGHT, Vector2(-50, -40)]]: _hud.add_child(q[0]); _label(q[0], q[1], q[2], q[3], q[4])
-	for q: Array in [[_hp_back, Color(0, 0, 0, .5)], [_hp, INK]]: var r: ColorRect = q[0]; r.color = q[1]; r.set_anchors_preset(Control.PRESET_BOTTOM_LEFT); r.offset_left = 48; r.offset_right = 368; r.offset_top = -56; r.offset_bottom = -48; _hud.add_child(r)
-	root.add_child(_toast); _label(_toast, 28, INK, Control.PRESET_CENTER_BOTTOM, Vector2(0, -130)); root.add_child(_fps); _label(_fps, 18, DIM, Control.PRESET_TOP_RIGHT, Vector2(-24, 16))
+	for q: Array in [[_dist, 40, INK, Control.PRESET_TOP_LEFT, Vector2(48, 26)], [_score, 22, DIM, Control.PRESET_TOP_LEFT, Vector2(50, 82)], [_speed, 92, INK, Control.PRESET_BOTTOM_RIGHT, Vector2(-48, -62)], [_unit, 24, DIM, Control.PRESET_BOTTOM_RIGHT, Vector2(-50, -40)]]: _hud.add_child(q[0]); _label(q[0], q[1], q[2], q[3], q[4])
+	gauges.set_anchors_preset(Control.PRESET_FULL_RECT); gauges.mouse_filter = Control.MOUSE_FILTER_IGNORE; gauges.font = root.theme.default_font; _hud.add_child(gauges)
+	root.add_child(_toast); _label(_toast, 28, INK, Control.PRESET_CENTER_BOTTOM, Vector2(0, -150)); root.add_child(_fps); _label(_fps, 18, DIM, Control.PRESET_CENTER_TOP, Vector2(0, 6))
 
 func toast(s: String, sec := 1.8) -> void: _toast.text = s; _toast_t = sec
 func veil(a: float, s := "") -> void: _veil.visible = a > 0; _veil.modulate.a = a; _veil_text.text = s
@@ -88,7 +91,7 @@ func veil(a: float, s := "") -> void: _veil.visible = a > 0; _veil.modulate.a = 
 func hud(dt: float, st: Dictionary, speed: float) -> void:
 	_toast_t -= dt; _toast.modulate.a = clampf(_toast_t * 3, 0, 1); _hud.visible = screen == "" and Conf.v.hud; _fps.visible = Conf.v.fps
 	if Conf.v.fps: var shown := int(video.up.get_info().presented) if video.up and Conf.v.fg != "" else 0; _fps.text = "%d %s%s" % [Engine.get_frames_per_second(), I18n.t("fps"), "  →  %d" % shown if shown > 0 else ""]
-	_score.text = str(int(st.score)); _dist.text = far(st.dist); _speed.text = str(roundi(absf(speed) * (2.237 if Conf.v.unit == "mi" else 3.6))); _unit.text = I18n.t("mph" if Conf.v.unit == "mi" else "kmh"); var h := clampf(st.hp / 100.0, 0, 1); _hp.offset_right = 48 + 320 * h; _hp.color = RED if h < .3 else INK
+	_score.text = "%s  %d" % [I18n.t("score"), int(st.score)]; _dist.text = far(st.dist); _speed.text = str(roundi(absf(speed) * (2.237 if Conf.v.unit == "mi" else 3.6))); _unit.text = I18n.t("mph" if Conf.v.unit == "mi" else "kmh")
 
 static func far(m: float) -> String:
 	if Conf.v.unit == "mi": return "%.2f %s" % [m / 1609.34, I18n.t("mi")]
@@ -107,23 +110,28 @@ func go(name: String) -> void:
 		_panel.queue_free(); _panel = null
 	screen = name; _binding = null
 	if name == "": return
+	if name in ["garage", "story"]:
+		var full: Control = Garage.new(self) if name == "garage" else Story.new(self); _panel = full; root.add_child(_panel); root.move_child(_panel, _veil.get_index())
+		if full is Story: full.finished.connect(story_done.emit)
+		return
 	_panel = Control.new(); _panel.set_anchors_preset(Control.PRESET_FULL_RECT); root.add_child(_panel); root.move_child(_panel, _veil.get_index()); var box := VBoxContainer.new(); box.add_theme_constant_override("separation", 6)
 	if name != "menu": var shade := ColorRect.new(); shade.color = Color(.012, .016, .024, .72 if name in ["pause", "over"] else .86); shade.set_anchors_preset(Control.PRESET_FULL_RECT); _panel.add_child(shade)
 	if name in ["menu", "pause", "over"]:
 		_panel.add_child(box); box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT); box.grow_vertical = Control.GROW_DIRECTION_BOTH; box.offset_left = 110; var title := Label.new(); title.text = I18n.t({menu = "name", pause = "pause", over = "over"}[name]); title.add_theme_font_size_override("font_size", 124 if name == "menu" else 72); title.add_theme_constant_override("margin_left", 18); box.add_child(title); var sub := Label.new(); sub.add_theme_color_override("font_color", DIM); sub.add_theme_font_size_override("font_size", 26); box.add_child(sub); var gap := Control.new(); gap.custom_minimum_size.y = 34; box.add_child(gap)
 		if name == "menu":
-			sub.text = I18n.t("tag"); var list := [["play", start.emit], ["settings", settings.bind("menu")], ["credits", go.bind("credits")], ["exit", exit.emit]]
+			sub.text = I18n.t("tag"); var list := [["play", start.emit], ["garage", go.bind("garage")], ["story", go.bind("story")], ["settings", settings.bind("menu")], ["credits", go.bind("credits")], ["exit", exit.emit]]
 			for q: Array in list: box.add_child(_button(I18n.t(q[0]), q[1]))
-			if Conf.v.best > 0: var b := Label.new(); b.text = "%s  %d" % [I18n.t("best"), Conf.v.best]; b.add_theme_color_override("font_color", AMBER); _panel.add_child(b); _label(b, 26, AMBER, Control.PRESET_TOP_RIGHT, Vector2(-60, 48))
+			var coins := HBoxContainer.new(); var c := Label.new(); c.text = str(Save.v.coins); c.add_theme_font_size_override("font_size", 34); var nut := Control.new(); nut.custom_minimum_size = Vector2(40, 40); nut.draw.connect(func() -> void: Gauges.nut(nut, Vector2(16, 27), 14)); coins.add_child(nut); coins.add_child(c); _panel.add_child(coins); coins.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT); coins.grow_horizontal = Control.GROW_DIRECTION_BEGIN; coins.position += Vector2(-60, 40)
+			if Conf.v.best > 0: var b := Label.new(); b.text = "%s  %d" % [I18n.t("best"), Conf.v.best]; b.add_theme_color_override("font_color", AMBER); _panel.add_child(b); _label(b, 26, AMBER, Control.PRESET_TOP_RIGHT, Vector2(-60, 98))
 		elif name == "pause":
 			sub.text = "%s  %d" % [I18n.t("score"), stats.get("score", 0)]
 			for q: Array in [["resume", resume.emit], ["settings", settings.bind("pause")], ["quit", home.emit]]: box.add_child(_button(I18n.t(q[0]), q[1]))
 		else:
 			sub.text = I18n.t("record") if stats.get("record") else ""; sub.add_theme_color_override("font_color", AMBER); var grid := GridContainer.new(); grid.columns = 2; grid.add_theme_constant_override("h_separation", 60); box.add_child(grid)
-			for q: Array in [["score", str(stats.score)], ["distance", far(stats.dist)], ["time", "%d:%02d" % [int(stats.t) / 60, int(stats.t) % 60]], ["kills", str(stats.kills)], ["civ", str(stats.civ)]]:
+			for q: Array in [["earned", "+%d" % stats.earned], ["score", str(stats.score)], ["distance", far(stats.dist)], ["time", "%d:%02d" % [int(stats.t) / 60, int(stats.t) % 60]], ["kills", str(stats.kills)], ["civ", str(stats.civ)]]:
 				var a := Label.new(); a.text = I18n.t(q[0]); a.add_theme_color_override("font_color", DIM); grid.add_child(a); var b := Label.new(); b.text = q[1]; grid.add_child(b)
 			var g2 := Control.new(); g2.custom_minimum_size.y = 26; box.add_child(g2)
-			for q: Array in [["again", start.emit], ["home", home.emit]]: box.add_child(_button(I18n.t(q[0]), q[1]))
+			for q: Array in [["again", start.emit], ["garage", func() -> void: home.emit(); go("garage")], ["home", home.emit]]: box.add_child(_button(I18n.t(q[0]), q[1]))
 		_first(box, _focus.get(name, -1))
 	elif name == "credits":
 		var sc := ScrollContainer.new(); sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sc.offset_left = 110; sc.offset_right = -110; sc.offset_top = 90; sc.offset_bottom = -130; _panel.add_child(sc); var l := Label.new(); l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; l.text = FileAccess.get_file_as_string("res://CREDITS.md").replace("# ", "").replace("**", ""); l.add_theme_font_size_override("font_size", 22); sc.add_child(l); sc.focus_mode = Control.FOCUS_NONE; var b := _button(I18n.t("back"), back); b.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT); b.position += Vector2(92, -52); _panel.add_child(b); b.grab_focus()
@@ -140,7 +148,7 @@ func back() -> void:
 	sound.emit("ui_back")
 	match screen:
 		"settings": Conf.write(); go(_back)
-		"credits": go("menu")
+		"credits", "garage": go("menu"); refit.emit(Save.v.car)
 		"pause": resume.emit()
 
 func _changed(k: String) -> void:
@@ -166,7 +174,7 @@ func _settings() -> void:
 		0:
 			var langs := []; for i in 4: langs.append([I18n.LANGS[i], I18n.NAMES[i]])
 			if Conf.v.lang == "": Conf.v.lang = I18n.LANGS[I18n.at]
-			_row(box, "lang", langs); _row(box, "diff", [["easy", t.call("easy")], ["normal", t.call("normal")], ["hard", t.call("hard")]], "diff_n"); _row(box, "weather", [["auto", t.call("w_auto")], ["dry", t.call("w_dry")], ["storm", t.call("w_storm")]]); _row(box, "cam", [["near", t.call("near")], ["mid", t.call("mid")], ["far", t.call("far_c")], ["hood", t.call("hood")]]); _range(box, "fov", 40, 80, 2, "°"); _range(box, "shake", 0, 150, 10, "%"); _row(box, "paint", lvl(t.call("paints").split("|"))); _row(box, "unit", [["km", t.call("kmh")], ["mi", t.call("mph")]]); _row(box, "blood", yn); _row(box, "hud", yn); var r := _row(box, "fps", yn); r.name_ = t.call("show_fps"); r.show_value()
+			_row(box, "lang", langs); _row(box, "diff", [["easy", t.call("easy")], ["normal", t.call("normal")], ["hard", t.call("hard")]], "diff_n"); _row(box, "weather", [["auto", t.call("w_auto")], ["dry", t.call("w_dry")], ["storm", t.call("w_storm")]]); _row(box, "cam", [["near", t.call("near")], ["mid", t.call("mid")], ["far", t.call("far_c")], ["hood", t.call("hood")]]); _range(box, "fov", 40, 80, 2, "°"); _range(box, "shake", 0, 150, 10, "%"); _row(box, "unit", [["km", t.call("kmh")], ["mi", t.call("mph")]]); _row(box, "blood", yn); _row(box, "hud", yn); var r := _row(box, "fps", yn); r.name_ = t.call("show_fps"); r.show_value()
 		1:
 			_row(box, "window", [["window", t.call("w_window")], ["borderless", t.call("w_border")], ["exclusive", t.call("w_full")]])
 			if Conf.v.window == "window":

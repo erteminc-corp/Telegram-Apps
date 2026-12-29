@@ -20,7 +20,7 @@ func restart(s: int) -> void:
 	for k: Vector2i in _jobs: WorkerThreadPool.wait_for_task_completion(_jobs[k][1])
 	_jobs.clear()
 	for k: Vector2i in nodes.keys(): _drop(k)
-	town = Town.new(s); version += 1
+	town = Town.new(s); version += 1; _full = false; _wait = 0
 
 func _drop(k: Vector2i) -> void:
 	for m: Node in nodes[k]: m.queue_free()
@@ -34,7 +34,13 @@ func loaded() -> int:
 
 ## Enough streets to start: the nearest blocks are always built first.
 func near_ready() -> bool:
-	return loaded() >= 9 or loaded() >= 6 and pending() == 0
+	return loaded() >= 6 and pending() == 0 and _full
+
+## 0..1, how much of the streets in sight is built.
+func progress() -> float:
+	return float(loaded()) / maxf(1, loaded() + pending() + _left)
+
+var _full := false; var _left := 0
 
 func tick(dt: float, x: float, z: float, vx: float, vz: float) -> void:
 	for k: Vector2i in _jobs.keys():
@@ -44,17 +50,18 @@ func tick(dt: float, x: float, z: float, vx: float, vz: float) -> void:
 	if _wait > 0: return
 	_wait = .12; var reach := far + 18.0
 	for k: Vector2i in blocks.keys():
-		if Town.dist(blocks[k].rect, x, z) > reach + 30: _drop(k)
+		if Town.dist(blocks[k].reach, x, z) > reach + 30: _drop(k)
 	var todo := []; var j0 := town.row_of(z); var rad := ceili(reach / Town.ROW)
 	for j in range(j0 - rad, j0 + rad + 1):
 		var i0 := town.col_of(x, j)
 		for i in range(i0 - rad, i0 + rad + 1):
 			var k := Vector2i(i, j)
 			if blocks.has(k) or _jobs.has(k): continue
-			var b := town.block(i, j)
+			var b := town.extent(i, j)
 			if Town.dist(b, x, z) > reach: continue
 			todo.append([Town.dist(b, x + vx, z + vz), k])
-	todo.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0]); var room := maxi(2, OS.get_processor_count() / 2) - _jobs.size()
+	_full = todo.is_empty(); todo.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0]); var room := maxi(2, OS.get_processor_count() / 2) - _jobs.size()
+	_left = maxi(0, todo.size() - maxi(0, room))
 	for q: Array in todo.slice(0, maxi(0, room)): var k: Vector2i = q[1]; var b := Block.new(k.x, k.y); _jobs[k] = [b, WorkerThreadPool.add_task(b.build.bind(town.town_seed, mats))]
 
 func _show(k: Vector2i, b: Block) -> void:

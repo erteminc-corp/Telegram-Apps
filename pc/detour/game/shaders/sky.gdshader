@@ -6,6 +6,7 @@ uniform vec3 bolt = vec3(0., .4, 1.);
 uniform float bolt_seed = 0.;
 uniform float bolt_on = 0.;
 global uniform float g_flash;
+uniform vec3 fog = vec3(.05, .054, .068);
 void sky() {
 	vec3 d = EYEDIR; float h = d.y, w = pow(max(0., dot(normalize(d.xz + 1e-4), normalize(vec2(-.6, -.8)))), 2.);
 	if (AT_HALF_RES_PASS) {
@@ -22,7 +23,9 @@ void sky() {
 			float j = (textureLod(noise_tex, vec2(y * .8 + bolt_seed, .3), 0.).r - .5) * .42 + (textureLod(noise_tex, vec2(y * 1.6 + bolt_seed, .7), 0.).a - .5) * .045, j2 = j + (textureLod(noise_tex, vec2(y * 2. + bolt_seed * 2., .1), 0.).g - .5) * .3 * smoothstep(.45, .1, y);
 			c += vec3(.7, .8, 1.) * min(.0016 / abs(x - j) + .0006 / abs(x - j2) * step(y, .45), 6.) * step(0., dot(d, b)) * smoothstep(.75, .6, y) * bolt_on * 3.;
 		}
-		if (h < 0.) c *= .35;
+		c = mix(c, c * .55 + fog * .5, .35); // haze up to the zenith
+		c = mix(c, fog, smoothstep(.62, .20, h + (n - .5) * .22));
+		if (h < 0. && AT_CUBEMAP_PASS) c *= .5;
 		COLOR = c;
 	}
 }

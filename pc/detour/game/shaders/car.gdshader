@@ -7,11 +7,22 @@ uniform float part_d[15]; // takes dirt
 uniform float grime = .25;
 uniform float blood = 0.;
 uniform float damage = 0.;
+uniform vec4 dent[10];
+uniform bool wheel = false;
+uniform int pattern = 0; // of the paint: 0 plain, 1 stripes, 2 camouflage, 3 two colours, 4 flames of rust, 5 side bands
 varying vec3 op;
-void vertex() { op = VERTEX; }
+void vertex() { op = VERTEX; if (!wheel) crumple(VERTEX, NORMAL, dent); }
 void fragment() {
 	int mi = int(COLOR.a * 255. + .5); vec4 cc = part_c[mi], ce = part_e[mi]; float cd = part_d[mi];
 	vec3 col = cc.rgb; vec2 du = vec2(op.z + op.x * .6, op.y * 1.1);
+	if (mi == 0 && pattern > 0 && !wheel) {
+		vec3 light = mix(vec3(.62, .60, .54), vec3(.02), step(.32, dot(cc.rgb, vec3(.4, .5, .1))));
+		if (pattern == 1) col = mix(col, light, smoothstep(.005, .0, abs(abs(op.x) - .20) - .085));
+		else if (pattern == 2) { float q = texture(noise_tex, vec2(op.z + op.x * .4, op.y * 1.4) * .23).r, w = texture(noise_tex, vec2(op.z - op.x * .3, op.y * 1.2) * .19 + .4).g; col = mix(col, vec3(.045, .05, .035), smoothstep(.52, .54, q)); col = mix(col, vec3(.20, .16, .09), smoothstep(.56, .58, w)); }
+		else if (pattern == 3) col = mix(light, col, smoothstep(-.004, .004, op.y - .80));
+		else if (pattern == 4) { float q = texture(noise_tex, vec2(op.z * .35, op.y) * .8).r * .7 + texture(noise_tex, du * 2.7).a * .3; col = mix(col, vec3(.15, .055, .02) * (.6 + texture(noise_tex, du * 6.).g), smoothstep(.46, .54, q)); }
+		else col = mix(col, light, smoothstep(.004, .0, abs(op.y - .74) - .028) + smoothstep(.004, .0, abs(op.y - .66) - .012));
+	}
 	vec4 a = texture(noise_tex, du * .45), b = texture(noise_tex, du * 1.9), c = texture(noise_tex, du * 7.);
 	float dn = a.r * .6 + b.b * .4, mud = smoothstep(.35, .75, dn + (.75 - op.y) * .55 - .12 + grime * .2) * cd;
 	col = mix(col, vec3(.055, .044, .032) * (.7 + .6 * c.g), mud * .85);

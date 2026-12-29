@@ -4,7 +4,7 @@ extends Node3D
 
 const RPM := [800.0, 1250.0, 1850.0, 2600.0, 3400.0, 4400.0]
 const LOOPS := ["rain", "wind", "panic", "skid", "roll", "spray", "roof"]
-const VOICES := ["manScream", "womanScream", "manHit", "zombie", "zombieAttack"]
+const VOICES := ["manScream", "womanScream", "manHit", "zombie", "zombieAttack", "giant"]
 
 var town: Town
 var listener := Vector3.ZERO
@@ -49,7 +49,7 @@ func setup() -> void:
 		for i in int(meta.clips[k]): a.append(_load("%s_%d" % [k, i]))
 		_clips[k] = a
 	for i in 30: var p := AudioStreamPlayer3D.new(); p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED; p.panning_strength = 1.1; add_child(p); _pool.append(p)
-	for i in 6: var p := AudioStreamPlayer.new(); add_child(p); _flat.append(p)
+	for i in 16: var p := AudioStreamPlayer.new(); add_child(p); _flat.append(p)
 	for n: String in LOOPS: var p := AudioStreamPlayer.new(); p.stream = _loop(n); p.volume_db = -80; p.bus = "Amb" if n in ["rain", "wind", "panic", "roof"] else "Sfx"; add_child(p); p.play(); _loops[n] = p
 	for i in 6: var p := AudioStreamPlayer.new(); p.stream = _loop("engine%d" % i); p.volume_db = -80; p.bus = "Motor"; add_child(p); p.play(); _engine.append(p)
 	for i in 3: _steam.append(_place("steam", "AmbNear", 5)); _alarms.append(_place("alarm", "SfxFar", 9))
@@ -98,7 +98,7 @@ func _to(n: String, p: Node, v: float, k: float, dt: float) -> void:
 
 ## s: rpm gas speed slip rain wind panic alive menu danger shut
 func frame(dt: float, s: Dictionary, vents: Array, wrecks: Array) -> void:
-	var m: float = 0.0 if s.menu else s.alive; var rpm: float = 760 + s.rpm * 3500; var load_: float = s.gas; var sp := absf(s.speed)
+	var m: float = 0.0 if s.menu else s.alive; var rpm: float = (760 + s.rpm * 3500) * s.get("tone", 1.0); var load_: float = s.gas; var sp := absf(s.speed)
 	for i in 6: # neighbouring layers cross-fade, each stays close to its own pitch
 		var q: float = log(rpm / RPM[i]); var lo: float = log(RPM[i] / RPM[i - 1]) if i else 9.0; var hi: float = log(RPM[i + 1] / RPM[i]) if i < 5 else 9.0; var w := cos(minf(1, -q / lo if q < 0 else q / hi) * PI / 2); _to("e%d" % i, _engine[i], m * w * (.17 + .20 * load_), 20, dt); _engine[i].pitch_scale = clampf(rpm / RPM[i], .4, 2.5)
 	var roll := clampf(sp / 20, 0, 1); var skid := clampf((s.slip - 1.6) / 4, 0, 1); _to("roll", _loops.roll, m * roll * roll * .5, 8, dt); _loops.roll.pitch_scale = .6 + roll * .7; _to("spray", _loops.spray, m * roll * s.rain * .55, 6, dt); _to("skid", _loops.skid, m * skid * .8, 12, dt); _loops.skid.pitch_scale = .85 + clampf(sp / 25, 0, 1) * .35

@@ -4,12 +4,15 @@ extends Node3D
 
 signal knocked(type: StringName, x: float, z: float, speed: float)
 signal lamp_hit(x: float, z: float)
+signal fixed(k: Kitbox)
 signal wreck_hit(speed: float, w: Wreck, x: float, z: float)
 
 class Body:
 	var type: StringName; var pos: Vector3; var q: Quaternion; var v := Vector3.ZERO; var w := Vector3.ZERO; var awake := false; var block: Block; var col: Color; var cd := 0.0
 class Wreck:
 	var x: float; var z: float; var yaw: float; var vx := 0.0; var vz := 0.0; var w := 0.0; var block: Block; var col: Color; var cd := 0.0; var alarm := 0.0; var armed := false
+class Kitbox:
+	var pos: Vector3; var yaw: float; var block: Block; var key: Vector3i
 class Post:
 	var l: Block.Lamp; var a := 0.0; var v := 0.0; var f := Vector3.FORWARD; var down := false; var on := 1.0
 class Kind:
@@ -24,6 +27,8 @@ var town: Town
 var bodies: Array[Body] = []
 var wrecks: Array[Wreck] = []
 var posts: Array[Post] = []
+var kits: Array[Kitbox] = []
+var dark := 0.0 ## 1 during a blackout
 var cam := Vector3.ZERO
 var cam_dir := Vector2(0, 1)
 var far := 90.0
@@ -35,6 +40,7 @@ var _felled := {}
 var _pole: MultiMesh; var _bulb: MultiMesh; var _shell: MultiMesh; var _trim: MultiMesh; var _leaf: MultiMesh
 var _lp := PackedVector3Array(); var _lv := PackedVector3Array(); var _lr := PackedVector3Array(); var _lw := PackedVector3Array(); var _ls := PackedFloat32Array(); var _la := PackedByteArray()
 var _t := 0.0
+var _kit: MultiMesh; var _kit_lights: Array[OmniLight3D] = []; var _taken := {}; var _glows: Array[Vector3] = []
 var _noise: Texture2D
 
 func _mat(rough: float, metal := 0.0) -> ShaderMaterial:
@@ -63,7 +69,15 @@ func setup(noise: Texture2D) -> void:
 	_kind(&"tin", Kit.new().cyl(.034, .034, .12, Color(.6, .12, .1), A.call(0, 0, 0), 12).cyl(.035, .035, .012, Color(.7, .7, .7), A.call(0, .06, 0), 12), Vector3(.034, .066, .034), .3, 170, .25, .6)
 	var g := Color(.1, .12, .12); _pole = _multi(Kit.new().cyl(.09, .12, .7, g, A.call(0, .35, 0), 14).cyl(.045, .07, 4.6, g, A.call(0, 3, 0), 14).cyl(.11, .11, .04, g, A.call(0, .72, 0), 14).cyl(.03, .035, 1.1, g, A.call(0, 5.25, .5, 1.25), 10).box(.24, .1, .55, g, A.call(0, 5.38, 1.12, -.08)).cyl(.07, .07, .03, g, A.call(0, 4.5, 0), 14).mesh(_mat(.45, .5)), POSTS, false)
 	var lm := ShaderMaterial.new(); lm.shader = load("res://shaders/lamp_head.gdshader"); _bulb = _multi(Kit.new().box(.19, .035, .46, Color.WHITE, A.call(0, 5.32, 1.13, -.08)).mesh(lm), POSTS, true, false)
-	_saloon()
+	_saloon(); var gr := Color(.075, .15, .085); var ms := Color(.30, .62, .34, 1.0); var kb := Kit.new().box(.56, .34, .36, gr, A.call(0, .19, 0)).box(.59, .05, .39, Color(.055, .11, .065), A.call(0, .37, 0)).box(.16, .035, .03, dk, A.call(0, .435, 0)).box(.03, .05, .03, dk, A.call(.08, .41, 0)).box(.03, .05, .03, dk, A.call(-.08, .41, 0))
+	for e: float in [-.2, .2]: kb.box(.045, .08, .02, Color(.35, .35, .33), A.call(e, .33, .19)); kb.box(.045, .3, .372, Color(.05, .10, .06), A.call(e * 1.25, .19, 0))
+	for q: Array in [[Vector3(0, .19, .183), 0.0], [Vector3(0, .19, -.183), PI]]: # a spanner on both long sides
+		var b := Basis(Vector3.UP, q[1]); var put := func(x: float, y: float, rz: float) -> Transform3D: return Transform3D(b * Basis(Vector3.BACK, rz), q[0] + b * Vector3(x, y, 0))
+		kb.box(.15, .032, .012, ms, put.call(.0, .0, .7))
+		for e: float in [-1.0, 1.0]: for d: float in [-.022, .022]: var u := Vector2(cos(.7), sin(.7)); kb.box(.05, .018, .012, ms, put.call(u.x * .092 * e - u.y * d, u.y * .092 * e + u.x * d, .7))
+		for e: float in [-1.0, 1.0]: var u := Vector2(cos(.7), sin(.7)); kb.box(.022, .055, .012, ms, put.call(u.x * .072 * e, u.y * .072 * e, .7))
+	var km := ShaderMaterial.new(); km.shader = load("res://shaders/kit.gdshader"); km.set_shader_parameter("noise_tex", noise); _kit = _multi(kb.mesh(km), 60, false)
+	for i in 3: var l := OmniLight3D.new(); l.light_color = Color(.35, 1, .5); l.omni_range = 3.2; l.light_specular = .1; l.light_volumetric_fog_energy = 1.5; l.visible = false; add_child(l); _kit_lights.append(l)
 	var lf := Kit.new() # a folded leaf
 	for q: Array in [[-.5, 0.0], [0.0, .5]]:
 		for t: Array in [[0, 0], [1, 0], [1, 1], [0, 1]]: var lx := lerpf(q[0], q[1], t[0]); lf.p.append(Vector3(lx, (float(t[1]) - .5) * .62, absf(lx) * .35)); lf.n.append(Vector3(signf(q[0] + q[1]) * -.33, 0, .94)); lf.c.append(Color.WHITE); lf.u.append(Vector2(lx + .5, t[1]))
@@ -92,12 +106,12 @@ func _saloon() -> void:
 	_shell = _multi(b.mesh(_mat(.28, .15)), 70); _trim = _multi(t.mesh(_mat(.18)), 70, false)
 
 func clear() -> void:
-	bodies.clear(); wrecks.clear(); posts.clear(); _known.clear(); _felled.clear(); _lp.fill(Vector3(0, -99, 0))
+	kits.clear(); _taken.clear(); _glows.clear(); dark = 0; bodies.clear(); wrecks.clear(); posts.clear(); _known.clear(); _felled.clear(); _lp.fill(Vector3(0, -99, 0))
 
 func sync(blocks: Dictionary, cx: float, cz: float) -> void:
 	var live := {}
 	for k: Vector2i in blocks: live[blocks[k]] = true
-	bodies = bodies.filter(func(b: Body) -> bool: return live.has(b.block)); wrecks = wrecks.filter(func(w: Wreck) -> bool: return live.has(w.block)); var count := {}
+	bodies = bodies.filter(func(b: Body) -> bool: return live.has(b.block)); wrecks = wrecks.filter(func(w: Wreck) -> bool: return live.has(w.block)); kits = kits.filter(func(k: Kitbox) -> bool: return live.has(k.block)); var count := {}
 	for b in bodies: count[b.type] = count.get(b.type, 0) + 1
 	for c: Block in live:
 		if _known.has(c): continue
@@ -111,7 +125,14 @@ func sync(blocks: Dictionary, cx: float, cz: float) -> void:
 		for s in c.cars:
 			if Vector2(s.x - cx, s.z - cz).length() < 9 or wrecks.size() >= 70: continue
 			var w := Wreck.new(); w.x = s.x; w.z = s.z; w.yaw = s.yaw; w.block = c; w.col = PAINT[int(s.seed01 * 6.99)]; w.armed = fposmod(s.seed01 * 13, 1) < .3; wrecks.append(w)
-	_known = live; posts.clear()
+		for n in c.kits.size():
+			var key := Vector3i(c.i, c.j, n); var sp := c.kits[n]
+			if _taken.get(key, -999.0) > _t - 240: continue
+			var q := Vector2(sp.x, sp.z) if sp.y != 0 else town.collide(Vector2(sp.x, sp.z), .5)
+			if sp.y == 0 and not town.open(q.x, q.y): continue
+			var k := Kitbox.new(); k.pos = Vector3(q.x, town.ground(q.x, q.y, sp.y), q.y); k.yaw = sp.yaw; k.block = c; k.key = key; kits.append(k)
+	_known = live; posts.clear(); _glows.clear()
+	for c: Block in live: _glows.append_array(c.glows)
 	for c: Block in live:
 		for l in c.lamps:
 			if posts.size() >= POSTS: break
@@ -126,6 +147,7 @@ func _seen(x: float, z: float, m: float) -> bool:
 func power(s: Post) -> float:
 	var f := s.l.seed01
 	if s.down: return 0
+	if dark > 0: return s.on * (1 - dark) * (1.0 if dark < .1 else .4 + .6 * absf(sin(_t * 40 + f * 20)))
 	return s.on * (1.0 if f < .86 or sin(_t * 13 + f * 90) * sin(_t * 4.7 + f * 50) > -.25 else .12)
 
 func tick(dt: float, car: Car, wind: Vector2) -> void:
@@ -134,29 +156,29 @@ func tick(dt: float, car: Car, wind: Vector2) -> void:
 	for b in bodies:
 		var d: Kind = _kinds[b.type]; var dx := b.pos.x - car.x; var dz := b.pos.z - car.z; b.cd -= dt
 		if dx * dx + dz * dz < 12:
-			var lx := dx * fz - dz * fx; var lz := dx * fx + dz * fz; var r := minf(d.e.x, d.e.z) * .8; var ex := Car.HW + r - absf(lx); var ez := Car.HL + r - absf(lz)
-			if ex > 0 and ez > 0 and b.pos.y < 1.5:
+			var lx := dx * fz - dz * fx; var lz := dx * fx + dz * fz; var r := minf(d.e.x, d.e.z) * .8; var ex := car.hw + r - absf(lx); var ez := car.hl + r - absf(lz)
+			if ex > 0 and ez > 0 and absf(b.pos.y - car.y) < 1.4:
 				if ez < ex: var s := ez * (1.0 if lz >= 0 else -1.0); b.pos.x += fx * s; b.pos.z += fz * s
 				else: var s := ex * (1.0 if lx >= 0 else -1.0); b.pos.x += fz * s; b.pos.z -= fx * s
 				if sp > .6:
-					var k := .9 if d.m < 1 else 1.12; var sd := lx / Car.HW * sp * .3; b.v = Vector3(car.vx * k + fz * sd, maxf(b.v.y, minf(6.5, sp * (.14 + randf() * .2))), car.vz * k - fx * sd); b.w = Vector3(fz, 0, -fx) * sp * (.5 + randf() * .5) + Vector3(randf() - .5, randf() - .5, randf() - .5) * sp * .7; b.awake = true
+					var k := .9 if d.m < 1 else 1.12; var sd := lx / car.hw * sp * .3; b.v = Vector3(car.vx * k + fz * sd, maxf(b.v.y, minf(6.5, sp * (.14 + randf() * .2))), car.vz * k - fx * sd); b.w = Vector3(fz, 0, -fx) * sp * (.5 + randf() * .5) + Vector3(randf() - .5, randf() - .5, randf() - .5) * sp * .7; b.awake = true
 					if b.cd < 0:
 						b.cd = .5; knocked.emit(b.type, b.pos.x, b.pos.z, sp)
 						if d.m > 3: car.shove(1 - minf(.06, d.m * .004))
 		if b.awake: _roll(b, d, dt)
 		if d.count < d.n and _seen(b.pos.x, b.pos.z, 1.5): d.mm.set_instance_transform(d.count, Transform3D(Basis(b.q), b.pos)); d.mm.set_instance_color(d.count, b.col); d.count += 1
 	for k: StringName in _kinds: _kinds[k].mm.visible_instance_count = _kinds[k].count
-	var wn := 0
+	var wn := 0; _kits(car); var m := car.push; var give := clampf(.65 / pow(m, .7), .1, .85)
 	for w in wrecks: # heavy, but they give way
 		w.cd -= dt; w.alarm = maxf(0, w.alarm - dt); var dx := w.x - car.x; var dz := w.z - car.z
-		if dx * dx + dz * dz < 30:
-			for a: float in [1.4, 0.0, -1.4]:
+		if dx * dx + dz * dz < 36 and absf(car.y) < 1.05:
+			for a: float in [car.hl - .9, 0.0, .9 - car.hl]:
 				for b: float in [1.35, 0.0, -1.35]:
-					var px := w.x + sin(w.yaw) * b; var pz := w.z + cos(w.yaw) * b; var qx := car.x + fx * a; var qz := car.z + fz * a; var ex := px - qx; var ez := pz - qz; var l := sqrt(ex * ex + ez * ez); var o := 1.76 - l
+					var px := w.x + sin(w.yaw) * b; var pz := w.z + cos(w.yaw) * b; var qx := car.x + fx * a; var qz := car.z + fz * a; var ex := px - qx; var ez := pz - qz; var l := sqrt(ex * ex + ez * ez); var o := car.hw + .78 - l
 					if o <= 0 or l < 1e-3: continue
-					var nx := ex / l; var nz := ez / l; var rv := (car.vx - w.vx) * nx + (car.vz - w.vz) * nz; w.x += nx * o * .35; w.z += nz * o * .35; car.x -= nx * o * .65; car.z -= nz * o * .65
+					var nx := ex / l; var nz := ez / l; var rv := (car.vx - w.vx) * nx + (car.vz - w.vz) * nz; w.x += nx * o * (1 - give); w.z += nz * o * (1 - give); car.x -= nx * o * give; car.z -= nz * o * give
 					if rv > 0:
-						w.vx += nx * rv * .55; w.vz += nz * rv * .55; w.w += b * (cos(w.yaw) * nx - sin(w.yaw) * nz) * rv * .18; car.shove(1 - minf(.5, rv * .035))
+						w.vx += nx * rv * (1 - give) * 1.5; w.vz += nz * rv * (1 - give) * 1.5; w.w += b * (cos(w.yaw) * nx - sin(w.yaw) * nz) * rv * .18; car.shove(1 - minf(.5, rv * .035))
 						if w.cd < 0 and rv > 1.5: w.cd = .5; wreck_hit.emit(rv, w, (px + qx) / 2, (pz + qz) / 2)
 		if absf(w.vx) + absf(w.vz) + absf(w.w) > .01:
 			var f := exp(-3.2 * dt); w.x += w.vx * dt; w.z += w.vz * dt; w.yaw += w.w * dt; w.vx *= f; w.vz *= f; w.w *= f
@@ -167,17 +189,18 @@ func tick(dt: float, car: Car, wind: Vector2) -> void:
 	var ln := 0; var near := []
 	for s in posts:
 		var p := s.l.pos; var dx := p.x - car.x; var dz := p.z - car.z
-		if not s.down and dx * dx + dz * dz < 9:
+		if not s.down and dx * dx + dz * dz < 12 and absf(car.y) < 2:
 			var lx := dx * fz - dz * fx; var lz := dx * fx + dz * fz
-			if absf(lx) < Car.HW + .1 and absf(lz) < Car.HL + .1:
-				if sp > 3.5: s.down = true; s.f = Vector3(car.vx, 0, car.vz) / sp; s.v = .8 + sp * .06; _felled[s.l.key] = s; lamp_hit.emit(p.x, p.z); car.shove(.82)
-				else: var k := (Car.HL + .1 - absf(lz)) * signf(lz); car.x -= fx * k; car.z -= fz * k; car.shove(.3)
+			if absf(lx) < car.hw + .1 and absf(lz) < car.hl + .1:
+				if sp > 3.5 or m > 2 and sp > 1.5: s.down = true; s.f = Vector3(car.vx, 0, car.vz) / sp; s.v = .8 + sp * .06; _felled[s.l.key] = s; lamp_hit.emit(p.x, p.z); car.shove(.82)
+				else: var k := (car.hl + .1 - absf(lz)) * signf(lz); car.x -= fx * k; car.z -= fz * k; car.shove(.3)
 		if s.down and s.a < 1.5: s.v += sin(s.a + .15) * 5 * dt; s.a = minf(1.5, s.a + s.v * dt)
 		if not _seen(p.x, p.z, 7): continue
 		var b := Basis(Vector3.UP, atan2(s.l.dir.x, s.l.dir.z))
 		if s.a > 0: b = Basis(Vector3(s.f.z, 0, -s.f.x).normalized(), s.a) * b
 		var t := Transform3D(b, p + Vector3(0, .05, 0)); var k := power(s); _pole.set_instance_transform(ln, t); _bulb.set_instance_transform(ln, t); _bulb.set_instance_color(ln, Color(k, k, k)); ln += 1
-		if s.on > 0 and not s.down: var h := p + s.l.dir * 1.15; near.append([Vector2(h.x - cam.x - cam_dir.x * 14, h.z - cam.z - cam_dir.y * 14).length(), h, k])
+		if s.on > 0 and not s.down: var h := p + s.l.dir * 1.15; near.append([Vector2(h.x - cam.x - cam_dir.x * 14, h.z - cam.z - cam_dir.y * 14).length(), h + Vector3(0, 5.22, 0), k])
+	for g in _glows: near.append([Vector2(g.x - cam.x - cam_dir.x * 14, g.z - cam.z - cam_dir.y * 14).length() * .8, g, .62 * (1 - dark)])
 	_pole.visible_instance_count = ln; _bulb.visible_instance_count = ln; near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0]); _lamps(near); _leaves(dt, car, wind, sp, fx, fz)
 
 var lamp_count := 8
@@ -185,18 +208,43 @@ func _lamps(near: Array) -> void:
 	var edge: float = near[lamp_count][0] if near.size() > lamp_count else 60.0 # the last ones fade so that nothing pops
 	for i in lamp_lights.size():
 		var l := lamp_lights[i]; l.visible = i < lamp_count and i < near.size()
-		if l.visible: var q: Array = near[i]; l.position = q[1] + Vector3(0, 5.22, 0); l.light_energy = 11 * float(q[2]) * clampf((edge - float(q[0])) / 5, 0, 1)
+		if l.visible: var q: Array = near[i]; l.position = q[1]; l.light_energy = 11 * float(q[2]) * clampf((edge - float(q[0])) / 5, 0, 1)
+
+## Repair boxes: shown, lit up a little, collected.
+func _kits(car: Car) -> void:
+	var n := 0; var close := []; var got: Kitbox = null
+	for k in kits:
+		var l := car.local(k.pos.x, k.pos.z)
+		if absf(l.x) < car.hw + .55 and absf(l.y) < car.hl + .55 and absf(k.pos.y - car.y) < 1.6: got = k
+		if n < 60 and _seen(k.pos.x, k.pos.z, 1): _kit.set_instance_transform(n, Transform3D(Basis(Vector3.UP, k.yaw), k.pos)); n += 1
+		var d := l.length(); if d < 45: close.append([d, k.pos])
+	_kit.visible_instance_count = n; close.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for i in 3:
+		var l := _kit_lights[i]; l.visible = i < close.size()
+		if l.visible: l.position = close[i][1] + Vector3(0, .75, 0); l.light_energy = (.55 + .2 * sin(_t * 2 + i)) * clampf((45 - float(close[i][0])) / 12, 0, 1)
+	if got: fixed.emit(got)
+
+func take(k: Kitbox) -> void: _taken[k.key] = _t; kits.erase(k)
+
+## Throws loose things and abandoned cars away from an explosion.
+func blast(x: float, z: float, r: float) -> void:
+	for b in bodies:
+		var d := Vector2(b.pos.x - x, b.pos.z - z); var l := d.length(); var m: float = _kinds[b.type].m
+		if l < r * 1.4: var f := (1.4 - l / r) * 11 / (1 + m * .06); d = d / maxf(l, .1); b.v = Vector3(d.x * f, f * .7, d.y * f); b.w = Vector3(randf() - .5, randf() - .5, randf() - .5) * f * 2; b.awake = true
+	for w in wrecks:
+		var d := Vector2(w.x - x, w.z - z); var l := d.length()
+		if l < r * 1.3: var f := (1.3 - l / r) * 7; d = d / maxf(l, .1); w.vx += d.x * f; w.vz += d.y * f; w.w += (randf() - .5) * f * .6; w.col = w.col.lerp(Color(.02, .02, .02), .7)
 
 func _roll(b: Body, d: Kind, dt: float) -> void:
 	b.v.y -= 12 * dt; b.pos += b.v * dt; var w := b.w.length()
 	if w > 1e-3: b.q = (Quaternion(b.w / w, w * dt) * b.q).normalized()
-	var p := town.collide(Vector2(b.pos.x, b.pos.z), d.e.x * .8)
+	var p := town.collide(Vector2(b.pos.x, b.pos.z), d.e.x * .8, b.pos.y - d.e.y)
 	if town.hit:
 		b.pos.x = p.x; b.pos.z = p.y; var k := b.v.x * town.n.x + b.v.z * town.n.y
 		if k < 0:
 			b.v.x -= 1.35 * k * town.n.x; b.v.z -= 1.35 * k * town.n.y; b.w *= .7
 			if k < -3 and b.cd < 0: b.cd = .3; knocked.emit(b.type, b.pos.x, b.pos.z, -k * .6)
-	var m := Basis(b.q); var ys := Vector3(m.x.y, m.y.y, m.z.y); var g := town.ground(b.pos.x, b.pos.z) + absf(ys.x) * d.e.x + absf(ys.y) * d.e.y + absf(ys.z) * d.e.z
+	var m := Basis(b.q); var ys := Vector3(m.x.y, m.y.y, m.z.y); var g := town.ground(b.pos.x, b.pos.z, b.pos.y) + absf(ys.x) * d.e.x + absf(ys.y) * d.e.y + absf(ys.z) * d.e.z
 	if b.pos.y >= g: return
 	b.pos.y = g; var hit := -b.v.y
 	if hit > 1.4:
@@ -213,16 +261,16 @@ func _leaves(dt: float, car: Car, wind: Vector2, sp: float, fx: float, fz: float
 	for i in leaves:
 		var p := _lp[i]; var dx := p.x - car.x; var dz := p.z - car.z; var f := dx * fx + dz * fz; var fresh := false
 		if p.y < -50 or dx * dx + dz * dz > 46 * 46 or f < -20: # reuse it ahead of the car
-			var first := p.y < -50; var d := 2 + randf() * 40 if first else 26 + randf() * 18; var an := car.yaw + (randf() - .5) * (6.0 if first else 1.1); var q := town.collide(Vector2(car.x + sin(an) * d, car.z + cos(an) * d), .15 + randf() * .8)
-			p = Vector3(q.x, town.ground(q.x, q.y) + .012, q.y); _lv[i] = Vector3.ZERO; _lr[i] = Vector3(-PI / 2 + (randf() - .5) * .3, randf() * TAU, 0); _lw[i] = Vector3.ZERO; _la[i] = 0; fresh = true; dx = p.x - car.x; dz = p.z - car.z; f = dx * fx + dz * fz
+			var first := p.y < -50; var d := 2 + randf() * 40 if first else 26 + randf() * 18; var an := car.yaw + (randf() - .5) * (6.0 if first else 1.1); var q := town.collide(Vector2(car.x + sin(an) * d, car.z + cos(an) * d), .15 + randf() * .8, car.y)
+			p = Vector3(q.x, town.ground(q.x, q.y, car.y) + .012, q.y); _lv[i] = Vector3.ZERO; _lr[i] = Vector3(-PI / 2 + (randf() - .5) * .3, randf() * TAU, 0); _lw[i] = Vector3.ZERO; _la[i] = 0; fresh = true; dx = p.x - car.x; dz = p.z - car.z; f = dx * fx + dz * fz
 		var lx := dx * fz - dz * fx
-		if sp > 2.5 and absf(lx) < 2.1 and f > -4.6 and f < 2.6 and p.y < 2.2:
+		if sp > 2.5 and absf(lx) < 2.1 and f > -4.6 and f < 2.6 and absf(p.y - car.y) < 2:
 			var k := sp * dt * (1 - absf(lx) / 2.4) * .35; var s := signf(lx) * sp * .35; _lv[i] += Vector3((car.vx * .8 + fz * s + (randf() - .5) * sp) * k, (.5 + randf()) * sp * k * 1.4, (car.vz * .8 - fx * s + (randf() - .5) * sp) * k); _lw[i] = Vector3(randf() - .5, randf() - .5, randf() - .5) * 16; _la[i] = 1
 		elif not _la[i] and gust > .2 and randf() < gust * dt * .5: _la[i] = 1; _lv[i] = Vector3(wind.x * 1.6, .5 + randf() * 1.4, wind.y * 1.6); _lw[i] = Vector3(randf() - .5, 0, randf() - .5) * 10
 		if _la[i]:
-			var t := _t * 3 + i; var dr := exp(-1.7 * dt); var v := _lv[i]; var r := _lr[i]; var w := _lw[i]; v = Vector3(v.x * dr + (wind.x * (.5 + gust) + sin(t) * 1.4) * dt, v.y * exp(-2.4 * dt) - 3.4 * dt + sin(t * 1.7) * dt, v.z * dr + (wind.y * (.5 + gust) + cos(t * .8) * 1.4) * dt); var q := town.collide(Vector2(p.x + v.x * dt, p.z + v.z * dt), .1)
+			var t := _t * 3 + i; var dr := exp(-1.7 * dt); var v := _lv[i]; var r := _lr[i]; var w := _lw[i]; v = Vector3(v.x * dr + (wind.x * (.5 + gust) + sin(t) * 1.4) * dt, v.y * exp(-2.4 * dt) - 3.4 * dt + sin(t * 1.7) * dt, v.z * dr + (wind.y * (.5 + gust) + cos(t * .8) * 1.4) * dt); var q := town.collide(Vector2(p.x + v.x * dt, p.z + v.z * dt), .1, p.y)
 			if town.hit: v.x *= .3; v.z *= .3
-			p = Vector3(q.x, p.y + v.y * dt, q.y); r += w * dt; w *= exp(-.7 * dt); var g := town.ground(q.x, q.y) + .012
+			p = Vector3(q.x, p.y + v.y * dt, q.y); r += w * dt; w *= exp(-.7 * dt); var g := town.ground(q.x, q.y, p.y) + .012
 			if p.y < g:
 				p.y = g; v.y = 0; var fr := exp(-6 * dt); v.x *= fr; v.z *= fr; w.x = 0; w.z = 0; r.x = U.damp(fmod(r.x, TAU), -PI / 2, 14, dt); r.z = U.damp(fmod(r.z, TAU), 0, 14, dt)
 				if v.x * v.x + v.z * v.z < .02 and absf(r.x + PI / 2) < .1: _la[i] = 0
