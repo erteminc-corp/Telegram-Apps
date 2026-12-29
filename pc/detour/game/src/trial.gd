@@ -7,11 +7,11 @@ func _save(g: Node, dir: String, name: String) -> void:
 
 ## Lets the game run without drawing, except for the last frames before a picture.
 func _frames(g: Node, n: int, drawn := 4) -> void:
-	for i in n: RenderingServer.render_loop_enabled = i >= n - drawn; await g.get_tree().process_frame
+	for i in n: RenderingServer.render_loop_enabled = i >= n - drawn; await g.get_tree().process_frame; if OS.has_environment("T"): if i >= n - drawn: print("f ", Time.get_ticks_msec(), " d", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " p", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
 
 func smoke(g: Node, dir: String) -> void:
 	seed(5); var r := {adapter = RenderingServer.get_video_adapter_name(), api = RenderingServer.get_video_adapter_api_version(), driver = RenderingServer.get_current_rendering_driver_name(), upscaling = g.video.up.get_info() if g.video.up else null, runs = []}
-	g.ui.go("menu"); await _frames(g, 20); await _save(g, dir, "menu"); g.start(); g.auto = [0.0, 1.0, 0.0]
+	g.ui.go("menu"); await _frames(g, 90); await _save(g, dir, "menu"); g.start(); g.auto = [0.0, 1.0, 0.0]
 	for u: String in ["off", "fsr2", "fsr", "xess", "dlss"]:
 		if u not in ["off", "fsr2"] and u not in g.video.upscalers(): r.runs.append([u, "not available"]); continue
 		Conf.v.up = u; g.video.apply(g.city, g.crowd, g.props, g.fx, g.car); var t := Time.get_ticks_msec(); await _frames(g, 25, 25); r.runs.append([u, "%d ms per frame" % ((Time.get_ticks_msec() - t) / 25), g.video.up.get_info() if g.video.up else null]); await _save(g, dir, "drive_" + u)
@@ -21,8 +21,10 @@ func shots(g: Node, dir: String) -> void:
 	print("ready ", Time.get_ticks_msec())
 	seed(5); var args := OS.get_cmdline_user_args(); var p := args.find("--preset"); Conf.v.lang = "uk"; I18n.use("uk")
 	if p >= 0: Conf.preset(args[p + 1])
-	p = args.find("--up"); Conf.v.up = args[p + 1] if p >= 0 else "off"; Conf.v.grain = 30; g.video.apply(g.city, g.crowd, g.props, g.fx, g.car); g.ui.go("menu"); await _frames(g, 14); await _save(g, dir, "menu"); g.ui.settings("menu")
-	for i in 5: g.ui.tab(i); await _frames(g, 3); await _save(g, dir, "settings%d" % i)
+	p = args.find("--up"); Conf.v.up = args[p + 1] if p >= 0 else "off"; Conf.v.grain = 30; g.video.apply(g.city, g.crowd, g.props, g.fx, g.car); g.ui.go("menu"); var part := OS.get_environment("PART")
+	if part != "drive": await _frames(g, 90); await _save(g, dir, "menu"); g.ui.settings("menu")
+	for i in (5 if part != "drive" else 0): g.ui.tab(i); await _frames(g, 3); await _save(g, dir, "settings%d" % i)
+	if part == "menu": g.get_tree().quit(); return
 	g.start(); g.auto = [0.0, 1.0, 0.0]
 	for i in 6: await _frames(g, 110); await _save(g, dir, "drive%d" % i)
 	print("agents ", g.crowd.agents.size(), " dist ", g.st.dist, " hp ", g.st.hp); g.get_tree().quit()

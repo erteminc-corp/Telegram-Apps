@@ -28,8 +28,8 @@ func _ready() -> void:
 	if OS.is_debug_build(): print("set up ", Time.get_ticks_msec())
 	while city.loaded() < 6 or city.pending() > 0: city.tick(1, car.x, car.z, 0, 0); await get_tree().process_frame
 	crowd.populate(car, 14, 60); _ready_ = true; get_viewport().disable_3d = false; var args := OS.get_cmdline_user_args(); var i := args.find("--smoke"); var j := args.find("--shots")
-	if i >= 0: Trial.new().smoke(self, args[i + 1])
-	elif j >= 0: Trial.new().shots(self, args[j + 1])
+	if i >= 0: _trial.smoke(self, args[i + 1])
+	elif j >= 0: _trial.shots(self, args[j + 1])
 	else: ui.go("menu")
 
 func _scale() -> void: var s := Vector2(get_window().size); get_window().content_scale_factor = maxf(.5, minf(s.x / 1920, s.y / 1080))
@@ -145,6 +145,7 @@ func _stick(a: int) -> float:
 	for i in Input.get_connected_joypads(): var q := Input.get_joy_axis(i, a); if absf(q) > absf(v): v = q
 	var d: float = Conf.v.dead / 100.0 if a == JOY_AXIS_LEFT_X else .04; return 0.0 if absf(v) <= d else signf(v) * (absf(v) - d) / (1 - d)
 
+var _trial := Trial.new() ## kept here: a freed object would drop its coroutine
 var auto: Variant = null ## steering for the trial runs: [steer, gas, brake]
 func _read() -> Array:
 	if auto != null: return auto + [0.0]

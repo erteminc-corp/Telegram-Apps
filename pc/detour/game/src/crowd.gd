@@ -58,6 +58,7 @@ func _release(a: Agent) -> void:
 	a.skel.visible = false; _pool[a.body].append([a.skel, a.mesh]); a.skel = null; a.mesh = null
 
 func _paint(a: Agent) -> void:
+	if not a.mesh: return
 	var r := U.Rng.new(int(a.seed01 * 1e9)); var s: Color = r.pick(ZSKIN if a.zombie else SKIN); var t: Color = r.pick(TOPS); var q: Color = r.pick(PANTS); var h: Color = r.pick(HAIR); var k := .7 if a.zombie else 1.0; r.next()
 	a.mesh.set_instance_shader_parameter("skin", Vector4(s.r, s.g, s.b, a.blood)); a.mesh.set_instance_shader_parameter("top", Vector4(t.r * k, t.g * k, t.b * k, fposmod(a.seed01 * 7.3, 1))); a.mesh.set_instance_shader_parameter("pants", Vector4(q.r * k, q.g * k, q.b * k, 1 if a.zombie else 0)); a.mesh.set_instance_shader_parameter("hair", Vector4(h.r, h.g, h.b, r.next()))
 
