@@ -26,7 +26,7 @@ func _ready() -> void:
 	for k: String in ["brick", "plaster", "concrete"]: mats[k] = _mat("wall", {noise_tex = noise, tex_c = _tex(k + "_c"), tex_n = _tex(k + "_n")})
 	city.setup(mats); add_child(city); add_child(car)
 	car.setup(noise, _tex("beam")); crowd.setup(Models.people(load("res://shaders/people.gdshader"), noise)); add_child(crowd); props.setup(noise); add_child(props); fx.sky = video.sky_mat; fx.setup(noise, _tex("blood")); add_child(fx); add_child(sound); sound.setup(); cam.near = .1; cam.far = 400; add_child(cam); cam.make_current()
-	for i in 2: var l := SpotLight3D.new(); l.light_color = [Color(1, .90, .78), Color(.55, .75, 1)][i]; l.light_energy = [16, 12][i]; l.light_specular = .15; l.spot_range = 16; l.spot_angle = 42; l.shadow_enabled = i == 0; l.light_volumetric_fog_energy = .2; l.visible = false; add_child(l); _show.append(l)
+	for i in 2: var l := SpotLight3D.new(); l.light_color = [Color(1, .90, .78), Color(.55, .75, 1)][i]; l.light_energy = [16, 12][i]; l.light_specular = 0; l.spot_range = 16; l.spot_angle = 42; l.shadow_enabled = i == 0; l.shadow_bias = .10; l.shadow_normal_bias = 3.0; l.light_volumetric_fog_energy = .2; l.visible = false; add_child(l); _show.append(l)
 	weapons.crowd = crowd; weapons.fx = fx; weapons.sound = sound; weapons.setup(self); add_child(events); events.crowd = crowd; events.props = props; events.fx = fx; events.sound = sound; events.video = video; events.car = car; events.setup(); refit(Save.v.car)
 	_wire(); _actions(); reset(); sound.volumes(); video.apply(city, crowd, props, fx, car); fx.weather = Conf.v.weather
 	if OS.is_debug_build(): print("set up ", Time.get_ticks_msec())
@@ -170,7 +170,7 @@ func pause() -> void:
 	if mode == DRIVE: mode = PAUSE; ui.stats = {score = int(st.score)}; ui.go("pause")
 func resume() -> void: mode = DRIVE; ui.go("")
 func finish() -> void:
-	mode = OVER; _over_t = 3.4; st.hp = 0; Save.write(); sound.here("crash", 1); sound.here("blast", .55, 1.2); sound.here("empty", .8, .6); rumble(1, .6); shake(1); car.health = 0; events.fires.append([car.at(0, .9, float(car.info.lamps[2]) * .75), 60.0]); fx.light(car.at(0, 2, 2), 40)
+	mode = OVER; _over_t = 3.4; ui.toast("", 0); st.hp = 0; Save.write(); sound.here("crash", 1); sound.here("blast", .55, 1.2); sound.here("empty", .8, .6); rumble(1, .6); shake(1); car.health = 0; events.fires.append([car.at(0, .9, float(car.info.lamps[2]) * .75), 60.0]); fx.light(car.at(0, 2, 2), 40)
 	for i in 14: fx.fire(car.at(0, 1, 1.6), car.vx * .5, car.vz * .5, 1.1, 1.4)
 	for i in 10: fx.add(car.at((randf() - .5) * 1.4, 1, 1.5), Vector3(car.vx * .4 + randf() - .5, 2, car.vz * .4 + randf() - .5), 3, .7, 3.4, .5, 1)
 	var rec: bool = int(st.score) > Conf.v.best; ui.stats = {earned = st.gain, score = int(st.score), dist = st.dist, t = st.t, kills = st.kills, civ = st.civ, record = rec}

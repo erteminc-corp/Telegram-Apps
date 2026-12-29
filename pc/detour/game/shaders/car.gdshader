@@ -26,7 +26,9 @@ void fragment() {
 	vec4 a = texture(noise_tex, du * .45), b = texture(noise_tex, du * 1.9), c = texture(noise_tex, du * 7.);
 	float dn = a.r * .6 + b.b * .4, mud = smoothstep(.35, .75, dn + (.75 - op.y) * .55 - .12 + grime * .2) * cd;
 	col = mix(col, vec3(.055, .044, .032) * (.7 + .6 * c.g), mud * .85);
-	float scratch = cd * smoothstep(.62, .70, texture(noise_tex, vec2(op.z * .35, op.y * 5.)).a + damage * .22 - .10) * step(.02, damage);
+	// Bare metal shows in patches: fine scores along the car and chips, more of them the worse the damage.
+	float patch_ = smoothstep(.56, .70, a.g * .7 + b.r * .3 + damage * .17), score = smoothstep(.70, .76, texture(noise_tex, vec2(op.z * .8, (op.y + op.x * .7) * 11.)).a), chip = smoothstep(.70, .74, c.b * .6 + b.a * .4);
+	float scratch = cd * step(.02, damage) * patch_ * clamp(score * .8 + chip, 0., 1.) * min(1., damage * 1.6);
 	col = mix(col, vec3(.22, .21, .20), scratch * .8);
 	float bl = smoothstep(.60, .64, texture(noise_tex, du * .8 + op.x).g * .55 + texture(noise_tex, du * 3.1).a * .45 + (op.z * .10 + .02) + blood * .16 - .12) * step(.01, blood) * cd;
 	col = mix(col, vec3(.10, .004, .004), bl * .92);

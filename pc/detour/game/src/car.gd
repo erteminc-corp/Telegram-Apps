@@ -86,6 +86,7 @@ func use(which: String) -> void:
 		var coil := MeshInstance3D.new(); coil.mesh = _coil(); add_child(coil); _coils.append(coil); coil.layers = 2; coil.position = Vector3((track - .30) * s, _radius, -float(_axles[k >> 1]))
 	for s: float in [-1.0, 1.0]:
 		var p: Array = info.lamps; var l := SpotLight3D.new(); l.position = Vector3(float(p[0]) * s, p[1], p[2]); l.rotation = Vector3(-.085, PI + s * .02, 0); l.light_color = Color(1, .91, .78); l.light_energy = 95; l.spot_range = 62; l.spot_angle = 36; l.spot_attenuation = 1.15; l.light_projector = _beam; l.shadow_enabled = Conf.v.shadow > 0; l.shadow_bias = .06; l.shadow_normal_bias = 1.2; l.light_size = .06; l.light_volumetric_fog_energy = .22; l.light_specular = .8; l.light_cull_mask = 0xFFFFF; body.add_child(l); head.append(l)
+	var moon := OmniLight3D.new(); moon.position = Vector3(.6, info.half[1] * .5 + 2.4, -float(info.half[1]) * .7); moon.light_color = Color(.62, .74, 1); moon.omni_range = 6.5; moon.light_energy = 1.1; moon.light_specular = .3; moon.light_volumetric_fog_energy = 0; moon.light_cull_mask = 2; body.add_child(moon) # so that the car reads in a dark street
 	tail = OmniLight3D.new(); tail.position = Vector3(0, info.tail[1], -float(info.tail[2]) - .1); tail.light_color = Color(1, .10, .05); tail.omni_range = 7; tail.light_energy = .6; tail.light_specular = .04; tail.light_volumetric_fog_energy = 2; body.add_child(tail)
 	heal(0); stats({}); look({})
 	for n in find_children("*", "MeshInstance3D", true, false): n.layers = 2

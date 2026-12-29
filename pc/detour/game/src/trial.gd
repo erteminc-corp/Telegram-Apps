@@ -23,6 +23,8 @@ func smoke(g: Node, dir: String) -> void:
 		if u not in ["off", "fsr2"] and u not in g.video.upscalers(): r.runs.append([u, "not available"]); note.call(); continue
 		Conf.v.up = u; g.video.apply(g.city, g.crowd, g.props, g.fx, g.car); await _frames(g, 40, 3); var t := Time.get_ticks_msec(); await _frames(g, 5, 5)
 		r.runs.append([u, "%d ms per frame" % ((Time.get_ticks_msec() - t) / 5), g.video.up.get_info() if g.video.up else null]); await _save(g, dir, "drive_" + u); note.call()
+	Save.v.guns = ["gun", "rocket", "blades"]; Save.v.cars = ["jeep", "saloon", "apc"]; g.refit("apc"); g._explode(g.car.at(0, .5, 12), 5, false); await _frames(g, 10, 3); await _save(g, dir, "fight"); r.fight = {hp = g.st.hp, kills = g.st.kills, ammo = g.weapons.ammo, nuts = g.st.gain}; note.call()
+	g.hurt(9999); await _frames(g, 230, 2); await _save(g, dir, "over"); r.over = g.ui.screen; g.ui.home.emit(); await _settle(g); g.refit("saloon"); g.ui.go("garage"); await _frames(g, 6, 3); await _save(g, dir, "garage"); g.ui.go("story"); await _frames(g, 90, 2); await _save(g, dir, "story"); note.call()
 	g.ui.settings("menu"); g.ui.tab(1); await _frames(g, 2, 2); await _save(g, dir, "settings"); r.dist = g.st.dist; r.people = g.crowd.agents.size(); r.done = true; note.call(); g.get_tree().quit()
 
 ## Frame generation is chosen when the engine starts, so each kind needs a run of its own.
@@ -52,6 +54,9 @@ func _look(g: Node, dir: String, names: PackedStringArray) -> void:
 		if n in ["garage", "story", "menu"]:
 			g.reset(); await _settle(g); g.refit(id); g.ui.go(n); await _frames(g, 20, 0)
 			if n == "garage": g.ui._panel.open(int(q[2]) if q.size() > 2 else 0)
+			if q.size() > 3: # beaten up, to see the dents
+				for i in 10: g.car.dent(g.car.at(randf() * 3 - 1.5, 0, 2.6).x, g.car.at(0, 0, 2.4).z, .5 + randf() * .5, .1 + randf() * .15)
+				g.st.hp = g.st.max * .3
 			if n == "story":
 				for i in (int(q[1]) if q.size() > 1 else 0): g.ui._panel.turn(1); await _frames(g, 3, 0)
 			await _frames(g, 60, 4); await _save(g, dir, full.replace("/", "_")); continue
@@ -86,6 +91,7 @@ func sim(g: Node, dir: String) -> void:
 	for i in 3:
 		for k in 3: g.ui._panel.open(k); await _ticks(g, 2)
 		g.ui._panel.turn(1); await _ticks(g, 3)
+	if OS.has_environment("ECON"): await _economy(g); g.get_tree().quit(); return
 	Save.v.coins = 99999; Save.v.guns = ["gun", "rocket", "blades"]; Save.v.cars = ["jeep", "saloon", "apc"]
 	for id: String in ["jeep", "saloon", "apc"]:
 		Save.v.car = id; g.mode = 0; g.reset(); while g._wait > 0: await _ticks(g, 1)
@@ -106,3 +112,19 @@ func sim(g: Node, dir: String) -> void:
 
 func _ticks(g: Node, n: int) -> void:
 	for i in n: await g.get_tree().process_frame
+
+## Money and damage a minute for a plain driver with the first car and nothing bought.
+func _economy(g: Node) -> void:
+	Save.v.guns = ["gun"]; Save.v.car = "jeep"; Save.v.lv = {}; Save.v.up = {}
+	for run in 3:
+		g.mode = 0; g.reset(); while g._wait > 0: await _ticks(g, 1)
+		g.start(); var t: Town = g.city.town; var row := [2, 1, 3][run] as int; var axis := t.z_street(row); g.car.reset(-46, axis); g.car.yaw = PI / 2; var last: float = g.st.hp; var lost := 0.0; var calm := 0; var ev := {}
+		for f in 60 * 120:
+			var side := sin(f * .004) * 1.2; var a := U.angle_diff(PI / 2, g.car.yaw); g.auto = [clampf(a * 1.6 + (g.car.z - axis - side) * .06, -1, 1), .8, 0.0]; await _ticks(g, 1)
+			if g.st.hp < last: lost += last - g.st.hp
+			if g.events.kind != "": ev[g.events.kind] = true
+			last = g.st.hp
+			if g.st.hp < 40: g.st.hp = g.st.max; last = g.st.hp
+			calm = calm + 1 if absf(g.car.speed) < .5 else 0
+			if calm > 90: calm = 0; g.car.reset(g.car.x + 12, axis); g.car.yaw = PI / 2
+		print("economy row ", row, ": nuts a minute ", g.st.gain / 2.0, " kills ", g.st.kills / 2.0, " damage ", lost / 2.0, " km ", g.st.dist / 2000.0, " civ ", g.st.civ, " ", ev.keys())
