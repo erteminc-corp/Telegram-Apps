@@ -10,4 +10,4 @@ def put(m):
     o = int(m.group(1).replace("`", ""), 16); i = bisect.bisect_right(addr, o) - 1
     return f"{m.group(0)} [{name[i][:140]}+{o - addr[i]:#x}]" if i >= 0 else m.group(0)
 for line in open(sys.argv[2], errors="replace").read().splitlines()[-420:]:
-    print(re.sub(r"Detour(?:_exe)?\+0x([0-9a-f`]+)", put, line, flags=re.I))
+    print(re.sub(r"(?:Detour|godot_windows_template_release_x86_64)(?:_exe|![\w:~<>]+)?\+0x([0-9a-f`]+)", put, line, flags=re.I))

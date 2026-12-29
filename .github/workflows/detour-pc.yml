@@ -121,6 +121,16 @@ jobs:
           name: symbols
           path: symbols
 
+      # The software adapter of the runner's Windows crashes while it compiles one of the
+      # engine's compute shaders (inside d3d10warp.dll), so the test uses Microsoft's current one.
+      - name: Current software adapter
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg" -OutFile warp.zip
+          if ((Get-FileHash warp.zip).Hash -ne "700769C2BEEEA43561F0A0E4337532FBD712BE37DB8A005AB72F17823F34F3F5") { throw "Unexpected file" }
+          Expand-Archive warp.zip warp
+          Copy-Item warp/build/native/bin/x64/d3d10warp.dll Detour/
+
       - name: Run the game on the software adapter
         shell: pwsh
         run: pc/detour/build/smoke.ps1 -Symbols symbols/Detour.sym.gz

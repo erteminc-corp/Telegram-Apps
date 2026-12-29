@@ -14,7 +14,7 @@ if (-not $done) { $p.Kill() }
 $code = if ($done) { $p.ExitCode } else { "none, stopped after 10 minutes" }
 Write-Host "Exit code $code"
 if (Test-Path "$report/engine.log") {
-  Get-Content "$report/engine.log" | Where-Object { $_ -notmatch "^Loading resource|^Completed load|Shader cache miss|^\s*$" } | Select-Object -First 250
+  Get-Content "$report/engine.log" | Where-Object { $_ -notmatch "^Loading resource|^Completed load|Shader cache miss|^Shader '|^\s*$" } | Select-Object -First 250
   Write-Host "Last lines:"; Get-Content "$report/engine.log" -Tail 5
 }
 $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
