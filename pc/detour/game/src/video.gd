@@ -51,7 +51,7 @@ func chosen() -> String:
 
 func apply_window() -> void:
 	var c := Conf.v; var win := get_window(); var n := clampi(c.screen, 0, DisplayServer.get_screen_count() - 1)
-	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_user_args().has("--smoke") and not OS.get_cmdline_user_args().has("--shots"):
+	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_user_args().has("--smoke") and not OS.get_cmdline_user_args().has("--shots") and not OS.get_cmdline_user_args().has("--generate"):
 		var want: int = {window = Window.MODE_WINDOWED, borderless = Window.MODE_FULLSCREEN, exclusive = Window.MODE_EXCLUSIVE_FULLSCREEN}[c.window]
 		if win.current_screen != n: win.mode = Window.MODE_WINDOWED; win.current_screen = n
 		if win.mode != want and not (want == Window.MODE_WINDOWED and win.mode == Window.MODE_MAXIMIZED): win.mode = want

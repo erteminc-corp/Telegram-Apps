@@ -30,6 +30,7 @@ func _ready() -> void:
 	crowd.populate(car, 14, 60); _ready_ = true; get_viewport().disable_3d = false; var args := OS.get_cmdline_user_args(); var i := args.find("--smoke"); var j := args.find("--shots")
 	if i >= 0: _trial.smoke(self, args[i + 1])
 	elif j >= 0: _trial.shots(self, args[j + 1])
+	elif args.has("--generate"): i = args.find("--generate"); _trial.generate(self, args[i + 1], args[i + 2])
 	else: ui.go("menu")
 
 func _scale() -> void: var s := Vector2(get_window().size); get_window().content_scale_factor = maxf(.5, minf(s.x / 1920, s.y / 1080))

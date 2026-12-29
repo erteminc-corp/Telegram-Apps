@@ -25,6 +25,23 @@ if ($done -and $code -ne 0 -and (Test-Path $cdb)) {
   if (-not $d.WaitForExit(300000)) { $d.Kill() }
   if ($Symbols -and (Test-Path $Symbols)) { python pc/detour/build/symbols.py $Symbols "$report/stack.txt" | Tee-Object "$report/stack-names.txt" } else { Get-Content "$report/stack.txt" -Tail 200 }
 }
+# Frame generation: one start for each kind that works without a certain graphics card.
+$bad = @()
+if ($done -and $code -eq 0) {
+  New-Item -ItemType Directory -Force "$env:APPDATA/Detour" | Out-Null
+  foreach ($kind in "fsr", "xess") {
+    "[vendor_upscaling]`n`nframe_generation=`"$kind`"`n" | Set-Content -NoNewline "$env:APPDATA/Detour/override.cfg"
+    $q = Start-Process $exe -ArgumentList "--rendering-driver", "d3d12", "--resolution", "640x360", "--fixed-fps", "60", "--verbose", "--log-file", "$report\generate-$kind.log", "--", "--generate", $report, $kind -PassThru
+    $ended = $q.WaitForExit(300000)
+    if (-not $ended) { $q.Kill() }
+    $result = if ($ended) { $q.ExitCode } else { "none, stopped after 5 minutes" }
+    Write-Host "Frame generation $kind, exit code $result"
+    Get-Content "$report/generate-$kind.log" | Where-Object { $_ -match "Upscaling|ERROR|^\s+at:" } | Select-Object -First 40
+    if (Test-Path "$report/generate-$kind.json") { Get-Content "$report/generate-$kind.json" -Raw | Write-Host } else { $bad += $kind }
+    if ($result -ne 0) { $bad += $kind }
+  }
+  Remove-Item "$env:APPDATA/Detour/override.cfg"
+}
 # Small copies of the pictures in the log, for reviewers who can only read the log.
 Add-Type -AssemblyName System.Drawing
 foreach ($f in Get-ChildItem $report -Filter *.png) {
@@ -35,3 +52,4 @@ if (-not (Test-Path "$report/report.json")) { Write-Error "No report from the ga
 $text = Get-Content "$report/report.json" -Raw; Write-Host $text
 if (-not ($text | ConvertFrom-Json).done) { Write-Error "The game did not finish the test" }
 if ($code -ne 0) { Write-Error "The game returned $code" }
+if ($bad.Count) { Write-Error "Frame generation failed: $($bad -join ', ')" }
