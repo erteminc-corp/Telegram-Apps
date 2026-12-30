@@ -36,5 +36,5 @@ export const PROTECT = 1.6;
 export const GOAL = 15;
 export const MATCH = 6 * 60;
 
-export const TEAM: [number, number, number][] = [[0.1, 0.75, 1], [1, 0.24, 0.12], [1, 0.72, 0.08], [0.62, 0.3, 1], [0.25, 0.95, 0.4]];
-export const TEAM_CSS = ["#38cfff", "#ff5a3d", "#ffc02e", "#a56bff", "#4ff07a"];
+export const TEAM: [number, number, number][] = [[0.1, 0.75, 1], [1, 0.24, 0.12], [1, 0.72, 0.08], [0.62, 0.3, 1], [0.25, 0.95, 0.4], [1, 0.3, 0.7]];
+export const TEAM_CSS = ["#38cfff", "#ff5a3d", "#ffc02e", "#a56bff", "#4ff07a", "#ff6fb8"];
