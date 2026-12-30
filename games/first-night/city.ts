@@ -1,19 +1,21 @@
 // Endless procedural town: every block is generated from its grid indices, so
 // the same street is always there when you come back to it.
 import * as THREE from "three";
-import { clamp, hash, lerp, pick, rng, type Rng } from "./util";
+import { Frame, Geo, markAt, markOn, mul, shop, sides, type Col, type G, type V3 } from "./geo";
+import { buildLot, planBlock, type Plan } from "./lots";
 import { SIGNS } from "./textures";
+import { clamp, hash, lerp, pick, rng, type Rng } from "./util";
 
 export const ROW = 47, COL = 54, SW = 1.75, CURB = 0.13;
 export interface Rect { x0: number; x1: number; z0: number; z1: number }
 export interface Emitter { x: number; y: number; z: number; nx: number; nz: number; kind: "manhole" | "vent" | "ac"; seed: number }
-export interface Lamp { x: number; z: number; dx: number; dz: number; seed: number; key: string }
+export interface Lamp { x: number; z: number; dx: number; dz: number; seed: number; key: string; /** hangs under something: only its light is drawn */ bare?: boolean }
 export interface Spawn { x: number; z: number; type: string; yaw: number; seed: number }
 export interface Chunk { i: number; j: number; rect: Rect; group: THREE.Group; emitters: Emitter[]; lamps: Lamp[]; spawns: Spawn[]; cars: Spawn[]; geos: THREE.BufferGeometry[] }
 
 let SEED = 1;
-const rects = new Map<number, Rect>(), zs = new Map<number, number>(), xs = new Map<number, number>();
-export const setSeed = (s: number) => { SEED = s; rects.clear(); zs.clear(); xs.clear(); };
+const rects = new Map<number, Rect>(), plans = new Map<number, Plan>(), zs = new Map<number, number>(), xs = new Map<number, number>();
+export const setSeed = (s: number) => { SEED = s; rects.clear(); plans.clear(); zs.clear(); xs.clear(); };
 const memo = <T>(m: Map<number, T>, k: number, f: () => T): T => { let v = m.get(k); if (v === undefined) { if (m.size > 4000) m.clear(); v = f(); m.set(k, v); } return v; };
 const ij = (i: number, j: number) => (i + 32768) * 65536 + (j + 32768);
 export const zStreet = (j: number) => memo(zs, j, () => j * ROW + (hash(j, 0, 1, SEED) - 0.5) * 9);
@@ -26,11 +28,13 @@ export const colOf = (x: number, j: number) => { let i = Math.floor(x / COL); wh
 export function blockRect(i: number, j: number): Rect {
   return memo(rects, ij(i, j), () => ({ x0: xStreet(i, j) + xWidth(i, j) / 2, x1: xStreet(i + 1, j) - xWidth(i + 1, j) / 2, z0: zStreet(j) + zWidth(j) / 2, z1: zStreet(j + 1) - zWidth(j + 1) / 2 }));
 }
-/** Blocks whose walls could touch a circle of radius r. */
+/** What stands on a block. */
+export const plan = (i: number, j: number): Plan => memo(plans, ij(i, j), () => planBlock(i, j, blockRect(i, j), SEED));
+/** Everything on the blocks that could touch a circle of radius r. */
 export function rectsNear(x: number, z: number, r = 4): Rect[] {
   const out: Rect[] = [];
   for (let j = rowOf(z - r - SW); j <= rowOf(z + r + SW); j++) for (let i = colOf(x - r - SW, j); i <= colOf(x + r + SW, j); i++) {
-    const b = blockRect(i, j); if (x > b.x0 - r - SW && x < b.x1 + r + SW && z > b.z0 - r - SW && z < b.z1 + r + SW) out.push(b);
+    const q = blockRect(i, j); if (x < q.x0 - r || x > q.x1 + r || z < q.z0 - r || z > q.z1 + r) continue; const p = plan(i, j); for (const l of [p.solid, p.low]) for (const b of l) if (x > b.x0 - r && x < b.x1 + r && z > b.z0 - r && z < b.z1 + r) out.push(b);
   }
   return out;
 }
@@ -55,7 +59,7 @@ export function collide(p: { x: number; z: number }, r: number, n?: { x: number;
 /** First building that a walker of radius r would bump into on the straight way to a point. */
 export function blockOnWay(x: number, z: number, tx: number, tz: number, r: number): Rect | null {
   const dx = tx - x, dz = tz - z, j0 = rowOf(Math.min(z, tz) - r - SW), j1 = rowOf(Math.max(z, tz) + r + SW); let best = 1, out: Rect | null = null;
-  for (let j = j0; j <= j1; j++) { const i1 = colOf(Math.max(x, tx) + r + SW, j); for (let i = colOf(Math.min(x, tx) - r - SW, j); i <= i1; i++) { const b = blockRect(i, j), t = enter(x, dx, b.x0 - r, b.x1 + r, z, dz, b.z0 - r, b.z1 + r); if (t < best) { best = t; out = b; } } }
+  for (let j = j0; j <= j1; j++) { const i1 = colOf(Math.max(x, tx) + r + SW, j); for (let i = colOf(Math.min(x, tx) - r - SW, j); i <= i1; i++) { const q = blockRect(i, j); if (enter(x, dx, q.x0 - r, q.x1 + r, z, dz, q.z0 - r, q.z1 + r) >= best) continue; const p = plan(i, j); for (const l of [p.solid, p.low]) for (const b of l) { const t = enter(x, dx, b.x0 - r, b.x1 + r, z, dz, b.z0 - r, b.z1 + r); if (t < best) { best = t; out = b; } } } }
   return out;
 }
 /** Parameter 0..1 at which a segment enters a box, or 2 when it misses. */
@@ -75,66 +79,14 @@ export function wayTo(x: number, z: number, tx: number, tz: number): { x: number
 /** Distance along a ray (unit direction) to the first building, up to max. */
 export function rayWall(x: number, z: number, dx: number, dz: number, max: number): number {
   const tx = x + dx * max, tz = z + dz * max, j1 = rowOf(Math.max(z, tz) + SW), lo = Math.min(x, tx) - SW, hi = Math.max(x, tx) + SW; let best = 1;
-  for (let j = rowOf(Math.min(z, tz) - SW); j <= j1; j++) { const i1 = colOf(hi, j); for (let i = colOf(lo, j); i <= i1; i++) { const b = blockRect(i, j), t = enter(x, tx - x, b.x0, b.x1, z, tz - z, b.z0, b.z1); if (t < best) best = t; } }
+  for (let j = rowOf(Math.min(z, tz) - SW); j <= j1; j++) { const i1 = colOf(hi, j); for (let i = colOf(lo, j); i <= i1; i++) { const q = blockRect(i, j); if (enter(x, tx - x, q.x0, q.x1, z, tz - z, q.z0, q.z1) >= best) continue; for (const b of plan(i, j).solid) { const t = enter(x, tx - x, b.x0, b.x1, z, tz - z, b.z0, b.z1); if (t < best) best = t; } } }
   return best * max;
 }
 
-type V3 = [number, number, number]; type Col = [number, number, number];
-class Geo {
-  p: number[] = []; n: number[] = []; u: number[] = []; c: number[] = []; x: number[] = [];
-  quad(a: V3, b: V3, c: V3, d: V3, n: V3, uv: [number, number, number, number], col: Col, col2: Col = col) {
-    const o = this.p.length / 3; this.p.push(...a, ...b, ...c, ...d);
-    for (let k = 0; k < 4; k++) { this.n.push(n[0] * 127, n[1] * 127, n[2] * 127, 0); const q = k < 2 ? col : col2; this.c.push(q[0] * 255, q[1] * 255, q[2] * 255); }
-    this.u.push(uv[0], uv[1], uv[2], uv[1], uv[2], uv[3], uv[0], uv[3]); this.x.push(o, o + 1, o + 2, o, o + 2, o + 3);
-  }
-  get empty() { return !this.x.length; }
-  build(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.p), 3)); g.setAttribute("normal", new THREE.BufferAttribute(new Int8Array(this.n), 4, true)); g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(this.u), 2)); g.setAttribute("color", new THREE.BufferAttribute(new Uint8Array(new Uint8ClampedArray(this.c).buffer), 3, true)); g.setIndex(this.x);
-    g.computeBoundingSphere(); return g;
-  }
-}
-/** Local frame of a wall: u to the right, y up, n outwards. */
-class Frame {
-  constructor(private ox: number, private oz: number, private ux: number, private uz: number, public nx: number, public nz: number) {}
-  P(u: number, y: number, n: number): V3 { return [this.ox + this.ux * u + this.nx * n, y, this.oz + this.uz * u + this.nz * n]; }
-  N(u: number, y: number, n: number): V3 { return [this.ux * u + this.nx * n, y, this.uz * u + this.nz * n]; }
-  /** Flat quad facing outwards, spanning u0..u1, y0..y1 at depth n. */
-  face(g: Geo, u0: number, u1: number, y0: number, y1: number, n: number, c: Col, uv?: [number, number, number, number], c2?: Col) {
-    if (u1 - u0 < 1e-3 || y1 - y0 < 1e-3) return;
-    g.quad(this.P(u0, y0, n), this.P(u1, y0, n), this.P(u1, y1, n), this.P(u0, y1, n), this.N(0, 0, 1), uv ?? [u0 / 2.4, y0 / 2.4, u1 / 2.4, y1 / 2.4], c, c2);
-  }
-  /** Box standing proud of the wall; hidden back face is skipped. */
-  box(g: Geo, u0: number, u1: number, y0: number, y1: number, n0: number, n1: number, c: Col, under = true) {
-    const P = (a: number, b: number, d: number) => this.P(a, b, d), k = 1 / 2.4, d: Col = [c[0] * 0.72, c[1] * 0.72, c[2] * 0.72];
-    g.quad(P(u0, y0, n1), P(u1, y0, n1), P(u1, y1, n1), P(u0, y1, n1), this.N(0, 0, 1), [u0 * k, y0 * k, u1 * k, y1 * k], c);
-    g.quad(P(u1, y0, n1), P(u1, y0, n0), P(u1, y1, n0), P(u1, y1, n1), this.N(1, 0, 0), [n1 * k, y0 * k, n0 * k, y1 * k], c);
-    g.quad(P(u0, y0, n0), P(u0, y0, n1), P(u0, y1, n1), P(u0, y1, n0), this.N(-1, 0, 0), [n0 * k, y0 * k, n1 * k, y1 * k], c);
-    g.quad(P(u0, y1, n1), P(u1, y1, n1), P(u1, y1, n0), P(u0, y1, n0), [0, 1, 0], [u0 * k, n1 * k, u1 * k, n0 * k], c);
-    if (under) g.quad(P(u0, y0, n0), P(u1, y0, n0), P(u1, y0, n1), P(u0, y0, n1), [0, -1, 0], [u0 * k, n0 * k, u1 * k, n1 * k], d);
-  }
-  /** n-sided tube between two local points (axis-aligned enough for pipes and rails). */
-  pipe(g: Geo, a: V3, b: V3, r: number, c: Col, sides = 6) {
-    const A = new THREE.Vector3(...this.P(...a)), B = new THREE.Vector3(...this.P(...b)), d = B.clone().sub(A).normalize(), s = (Math.abs(d.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).cross(d).normalize(), t = d.clone().cross(s), L = A.distanceTo(B);
-    for (let i = 0; i < sides; i++) {
-      const q = (k: number, o: THREE.Vector3): V3 => { const w = (k / sides) * Math.PI * 2, x = Math.cos(w) * r, y = Math.sin(w) * r; return [o.x + s.x * x + t.x * y, o.y + s.y * x + t.y * y, o.z + s.z * x + t.z * y]; };
-      const w = ((i + 0.5) / sides) * Math.PI * 2, n: V3 = [s.x * Math.cos(w) + t.x * Math.sin(w), s.y * Math.cos(w) + t.y * Math.sin(w), s.z * Math.cos(w) + t.z * Math.sin(w)];
-      g.quad(q(i, A), q(i + 1, A), q(i + 1, B), q(i, B), n, [0, 0, 0.1, L], c);
-    }
-  }
-  disc(g: Geo, u: number, y: number, n: number, r: number, c: Col, k = 10) {
-    for (let i = 0; i < k; i += 2) { const w = (q: number): V3 => this.P(u + Math.cos((q / k) * 6.2832) * r, y + Math.sin((q / k) * 6.2832) * r, n); g.quad(this.P(u, y, n), w(i), w(i + 1), w(i + 2), this.N(0, 0, 1), [0, 0, 1, 1], c); }
-  }
-}
-
-export interface CityMaterials { brick: THREE.Material; plaster: THREE.Material; concrete: THREE.Material; detail: THREE.Material; fine: THREE.Material; metal: THREE.Material; glass: THREE.Material; sign: THREE.Material; paving: THREE.Material; paint: THREE.Material; shadow: THREE.Material }
+export interface CityMaterials { wall: THREE.Material; near: THREE.Material; detail: THREE.Material; glass: THREE.Material; sign: THREE.Material; paving: THREE.Material; paint: THREE.Material; shadow: THREE.Material; marks: THREE.Material }
 const BRICK: Col[] = [[0.56, 0.27, 0.2], [0.48, 0.3, 0.22], [0.62, 0.42, 0.3], [0.38, 0.24, 0.2], [0.6, 0.52, 0.42]];
 const PLASTER: Col[] = [[0.72, 0.62, 0.45], [0.52, 0.58, 0.55], [0.7, 0.68, 0.62], [0.62, 0.46, 0.38], [0.46, 0.5, 0.58], [0.66, 0.56, 0.52]];
 const CONC: Col[] = [[0.55, 0.55, 0.53], [0.46, 0.47, 0.48], [0.6, 0.57, 0.52]];
-const mul = (c: Col, k: number): Col => [c[0] * k, c[1] * k, c[2] * k];
-
-type G = Record<keyof CityMaterials, Geo>;
-
 function windowAt(g: G, wall: Geo, f: Frame, u0: number, u1: number, y0: number, y1: number, tint: (y: number) => Col, trim: Col, r: Rng, arch: number, lit: number) {
   const D = 0.2, a = tint(y0), b = tint(y1), ra = mul(a, 0.7), k = 1 / 2.4;
   // reveals
@@ -167,22 +119,6 @@ function balcony(g: G, f: Frame, u0: number, u1: number, y: number, r: Rng) {
   for (let n = 0.1; n < d; n += 0.18) { f.box(g.metal, u0, u0 + 0.018, y, y + 0.95, n, n + 0.018, m, false); f.box(g.metal, u1 - 0.018, u1, y, y + 0.95, n, n + 0.018, m, false); }
   if (r() < 0.45) { let u = u0 + 0.2; while (u < u1 - 0.4) { const w = 0.3 + r() * 0.35, h = 0.4 + r() * 0.5; f.box(g.detail, u, u + w, y + 0.98 - h, y + 1.02, d, d + 0.02, mul(pick(r, [[0.8, 0.8, 0.78], [0.5, 0.15, 0.12], [0.2, 0.3, 0.45], [0.7, 0.6, 0.4]] as Col[]), 0.8)); u += w + 0.08; } }
 }
-function shop(g: G, f: Frame, w: number, h: number, tint: Col, r: Rng) {
-  const trim: Col = pick(r, [[0.08, 0.13, 0.11], [0.2, 0.07, 0.05], [0.1, 0.1, 0.12], [0.3, 0.24, 0.16]] as Col[]), lit = r() < 0.6 ? 0.7 + r() * 0.3 : 0, D = 0.32, top = h - 0.75;
-  const P = (a: number, b: number, c: number) => f.P(a, b, c);
-  f.box(g.detail, 0, 0.35, 0, h, -D, 0.04, trim); f.box(g.detail, w - 0.35, w, 0, h, -D, 0.04, trim); f.box(g.detail, 0.35, w - 0.35, top, h, -D, 0.05, trim); f.box(g.detail, 0.35, w - 0.35, 0, 0.5, -D, 0.0, mul(trim, 0.8));
-  const door = r() < 0.5 ? 0.35 : w - 1.6, a = door < 1 ? 1.65 : 0.35, b = door < 1 ? w - 0.35 : w - 1.7; const n = Math.max(1, Math.round((b - a) / 1.7)), broken = r() < 0.18;
-  for (let i = 0; i < n; i++) { const u0 = lerp(a, b, i / n), u1 = lerp(a, b, (i + 1) / n); if (!(broken && i === 0)) f.face(g.glass, u0, u1, 0.5, top, -0.14, [r(), lit, 1], [u0 / 3, 0, u1 / 3, 1]); f.box(g.detail, u0 - 0.04, u0 + 0.04, 0.5, top, -0.18, -0.08, trim, false); }
-  f.face(g.detail, 0.35, w - 0.35, 0.5, top, -D, mul([0.3, 0.25, 0.2], 0.4 + lit)); g.detail.quad(P(0.35, 0.02, -D), P(w - 0.35, 0.02, -D), P(w - 0.35, 0.02, 0), P(0.35, 0.02, 0), [0, 1, 0], [0, 0, 1, 1], [0.2, 0.2, 0.2]);
-  f.face(g.glass, door, door + 1.25, 0.12, 2.25, -0.2, [r(), lit * 0.8, 1], [0, 0, 0.4, 0.8]); for (const e of [door, door + 1.17]) f.box(g.detail, e, e + 0.08, 0, 2.3, -0.24, -0.14, trim, false); f.box(g.detail, door, door + 1.25, 2.25, top, -0.24, -0.1, trim); f.box(g.metal, door + 0.12, door + 0.16, 0.9, 1.3, -0.14, -0.09, [0.6, 0.55, 0.4]);
-  const s = Math.floor(r() * SIGNS.length), on = r() < 0.72 ? 1 : 0.06, sw = Math.min(w - 0.8, 2.9), c0 = (w - sw) / 2, v = 1 - (Math.floor(s / 2) + 1) / 8, uu = (s % 2) / 2;
-  f.box(g.detail, c0 - 0.05, c0 + sw + 0.05, top + 0.03, h - 0.02, 0.05, 0.17, [0.05, 0.05, 0.055]); f.face(g.sign, c0, c0 + sw, top + 0.06, h - 0.05, 0.176, [on, on, on], [uu, v, uu + 0.5, v + 0.125]);
-  if (r() < 0.45) { // striped awning
-    const n2 = Math.round(w / 0.42), ca: Col = pick(r, [[0.5, 0.1, 0.08], [0.1, 0.25, 0.18], [0.14, 0.2, 0.36], [0.55, 0.4, 0.14]] as Col[]), y = top - 0.02;
-    for (let i = 0; i < n2; i++) { const u0 = lerp(0.1, w - 0.1, i / n2), u1 = lerp(0.1, w - 0.1, (i + 1) / n2), c: Col = i % 2 ? ca : [0.6, 0.58, 0.52], nn = f.N(0, 0.86, 0.5); g.detail.quad(P(u0, y - 0.55, 1.05), P(u1, y - 0.55, 1.05), P(u1, y, 0.05), P(u0, y, 0.05), nn, [0, 0, 1, 1], c); g.detail.quad(P(u1, y - 0.56, 1.05), P(u0, y - 0.56, 1.05), P(u0, y - 0.01, 0.05), P(u1, y - 0.01, 0.05), [-nn[0], -nn[1], -nn[2]], [0, 0, 1, 1], mul(c, 0.4)); f.face(g.detail, u0, u1, y - 0.75, y - 0.55, 1.05, mul(c, 0.9)); }
-  }
-  void tint;
-}
 function shutter(g: G, f: Frame, u0: number, u1: number, h: number, r: Rng) {
   const c: Col = pick(r, [[0.26, 0.3, 0.32], [0.34, 0.2, 0.14], [0.2, 0.27, 0.22]] as Col[]), n = Math.floor(h / 0.13);
   for (let i = 0; i < n; i++) f.box(g.metal, u0, u1, i * 0.13, i * 0.13 + 0.1, -0.2, -0.13, c, false);
@@ -196,8 +132,8 @@ function facade(g: G, f: Frame, w: number, floors: number, style: { wall: Geo; t
   const strip = (u0: number, u1: number, y0: number, y1: number) => f.face(wall, u0, u1, y0, y1, 0, shade(y0), undefined, shade(y1));
   // ground floor
   const t = r();
-  if (t < 0.46 && w > 5.5) { shop(g, f, w, GF, tint, r); }
-  else if (t < 0.62 && w > 5) { const u0 = w / 2 - 1.5, u1 = w / 2 + 1.5; strip(0, u0, 0, GF); strip(u1, w, 0, GF); strip(u0, u1, 2.9, GF); shutter(g, f, u0, u1, 2.6, r); if (u0 > 1.4) vent(g, f, u0 - 0.75, 1.9, H, em, r()); }
+  if (t < 0.46 && w > 5.5) { shop(g, f, w, GF, r); if (r() < 0.22) markOn(g.marks, f, w * (0.3 + r() * 0.4), 0.7, 1.5, r() < 0.5 ? 14 : 9, -0.13, 0.8); }
+  else if (t < 0.62 && w > 5) { const u0 = w / 2 - 1.5, u1 = w / 2 + 1.5; strip(0, u0, 0, GF); strip(u1, w, 0, GF); strip(u0, u1, 2.9, GF); shutter(g, f, u0, u1, 2.6, r); if (r() < 0.75) markOn(g.marks, f, w / 2, 0.25, 2.2, r() < 0.6 ? 10 : r() < 0.6 ? 11 : 9, -0.112, 0.8); if (u0 > 1.4) vent(g, f, u0 - 0.75, 1.9, H, em, r()); }
   else {
     const n = Math.max(1, Math.floor(w / style.bay)), bw = w / n, d = Math.floor(r() * n);
     for (let i = 0; i < n; i++) {
@@ -210,6 +146,7 @@ function facade(g: G, f: Frame, w: number, floors: number, style: { wall: Geo; t
         f.box(g.glass, m - 0.12, m + 0.12, 2.42, 2.52, 0.1, 0.2, [0.3, r() < 0.7 ? 1 : 0, 0]);
       } else {
         const u0 = m - style.ww / 2, u1 = m + style.ww / 2; strip(a, u0, 0, GF); strip(u1, a + bw, 0, GF); strip(u0, u1, 0, 1.15); strip(u0, u1, 2.85, GF); windowAt(g, wall, f, u0, u1, 1.15, 2.85, shade, trim, r, 1, pane(r));
+        { const free = u0 - a; if (free > 0.5 && r() < 0.34) markOn(g.marks, f, a + free / 2, 1.05, Math.min(1, free * 1.4), r() < 0.55 ? 12 : 13); if (r() < 0.12) markOn(g.marks, f, a + free / 2, 0.35, 1.6, r() < 0.5 ? 8 : 9); }
         for (let u = u0 + 0.12; u < u1; u += 0.15) f.box(g.metal, u, u + 0.018, 1.12, 2.88, 0.03, 0.05, [0.08, 0.08, 0.08], false); f.box(g.metal, u0 - 0.03, u1 + 0.03, 2.0, 2.03, 0.025, 0.055, [0.08, 0.08, 0.08]);
       }
     }
@@ -237,26 +174,35 @@ function facade(g: G, f: Frame, w: number, floors: number, style: { wall: Geo; t
   return H;
 }
 
-const sides = (b: Rect): [Frame, number][] => [[new Frame(b.x0, b.z1, 1, 0, 0, 1), b.x1 - b.x0], [new Frame(b.x1, b.z0, -1, 0, 0, -1), b.x1 - b.x0], [new Frame(b.x1, b.z1, 0, -1, 1, 0), b.z1 - b.z0], [new Frame(b.x0, b.z0, 0, 1, -1, 0), b.z1 - b.z0]];
 const UPF = new Frame(0, 0, 1, 0, 0, 1);
 const flat = (g: Geo, x0: number, x1: number, z0: number, z1: number, y: number, c: Col, uv: [number, number, number, number] = [x0 / 3, z1 / 3, x1 / 3, z0 / 3]) => g.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], [0, 1, 0], uv, c);
+
+/** Bodies under sheets on the pavement, with police tape round them. */
+function crime(g: G, spawns: Spawn[], x: number, z: number, n: number, r: Rng) {
+  const w = 1 + n, f = new Frame(x, z, 1, 0, 0, 1), Y = CURB; for (let k = 0; k < n; k++) { spawns.push({ x: x + 0.9 + k, z: z + 1.05, type: "shroud", yaw: (r() < 0.5 ? 0 : Math.PI) + (r() - 0.5) * 0.2, seed: r() }); markAt(g.marks, x + 0.9 + k, z + 1, Y + 0.018, 1.2 + r() * 0.5, r() * 6.28, r() < 0.5 ? 0 : 1); }
+  for (const u of [0, w]) for (const d of [0.12, 1.75]) { f.pipe(g.metal, [u, Y, d], [u, Y + 0.95, d], 0.018, [0.25, 0.25, 0.26], 4); f.pipe(g.detail, [u, Y, d], [u, Y + 0.04, d], 0.12, [0.06, 0.06, 0.06], 6); }
+  for (const [u0, d0, u1, d1] of [[0, 0.12, w, 0.12], [0, 1.75, w, 1.75], [0, 0.12, 0, 1.75], [w, 0.12, w, 1.75]] as const) { const m = Math.max(4, Math.round(Math.hypot(u1 - u0, d1 - d0) / 0.17)); for (let k = 0; k < m; k++) { const p = (t: number, h: number): V3 => f.P(lerp(u0, u1, t), Y + 0.88 - Math.sin(Math.PI * t) * 0.1 + h, lerp(d0, d1, t)), a = k / m, c = (k + 1) / m, q: Col = k % 2 ? [0.62, 0.46, 0.03] : [0.02, 0.02, 0.02], N: V3 = u0 === u1 ? [1, 0, 0] : [0, 0, 1]; g.detail.quad(p(a, -0.07), p(c, -0.07), p(c, 0), p(a, 0), N, [0, 0, 1, 1], q); g.detail.quad(p(c, -0.07), p(a, -0.07), p(a, 0), p(c, 0), [-N[0], 0, -N[2]], [0, 0, 1, 1], q); } }
+}
 
 /** Generator: yields between small pieces so that a block is built over several frames. */
 export function* buildChunk(i: number, j: number, mats: CityMaterials): Generator<void, Chunk> {
   const r = rng(Math.floor(hash(i, j, 7, SEED) * 4294967295)), b = blockRect(i, j), em: Emitter[] = [], lamps: Lamp[] = [], spawns: Spawn[] = [], cars: Spawn[] = [];
-  const g = {} as G; for (const k of ["brick", "plaster", "concrete", "detail", "fine", "metal", "glass", "sign", "paving", "paint", "shadow"] as const) g[k] = new Geo();
+  const g = {} as G; for (const k of ["detail", "glass", "sign", "paving", "paint", "shadow", "marks"] as const) g[k] = new Geo(); g.glow = new Geo(0, g.sign); g.brick = new Geo(0); g.plaster = new Geo(1, g.brick); g.concrete = new Geo(2, g.brick); g.metal = new Geo(0); g.fine = new Geo(255, g.metal);
+  const layers = { wall: g.brick, near: g.metal, detail: g.detail, glass: g.glass, sign: g.sign, paving: g.paving, paint: g.paint, shadow: g.shadow, marks: g.marks };
+  const P = plan(i, j), open = P.kind !== "built" && P.kind !== "split";
   // --- lots
   const lots: Rect[] = [], split = (q: Rect) => {
     const w = q.x1 - q.x0, d = q.z1 - q.z0, m = Math.max(w, d);
     if (m > 17 || (m > 12.5 && r() < 0.55)) { const k = 0.4 + r() * 0.2; if (w > d) { const x = lerp(q.x0, q.x1, k); split({ ...q, x1: x }); split({ ...q, x0: x }); } else { const z = lerp(q.z0, q.z1, k); split({ ...q, z1: z }); split({ ...q, z0: z }); } } else lots.push(q);
   };
-  split(b);
+  if (!open) for (const q of P.solid) split(q); else yield* buildLot({ g, b, r, em, lamps, spawns, cars, key: `${i},${j}` }, P);
+  if (P.kind === "split") flat(g.paving, P.solid[0]!.x1, P.solid[1]!.x0, b.z0, b.z1, CURB + 0.003, [0.4, 0.4, 0.4]);
   for (const q of lots) {
     const kind = r() < 0.42 ? 0 : r() < 0.7 ? 1 : 2, wall = [g.brick, g.plaster, g.concrete][kind]!, tint = mul(pick(r, [BRICK, PLASTER, CONC][kind]!), 0.75 + r() * 0.35), floors = 2 + Math.floor(r() * r() * 5.5 + r() * 1.4);
     const style = { wall, tint, kind, trim: pick(r, [[0.62, 0.6, 0.55], [0.3, 0.28, 0.25], [0.45, 0.34, 0.24], [0.5, 0.52, 0.52]] as Col[]), bay: 2.5 + r() * 0.9, ww: 1.15 + r() * 0.5, wh: 1.55 + r() * 0.35, ornate: r(), seed: r() };
     const H = 3.9 + floors * 3.05, e = 0.01;
     let s = -1; for (const [f, w] of sides(q)) { s++;
-      const street = [Math.abs(q.z1 - b.z1) < e, Math.abs(q.z0 - b.z0) < e, Math.abs(q.x1 - b.x1) < e, Math.abs(q.x0 - b.x0) < e][s];
+      const street = [Math.abs(q.z1 - b.z1) < e, Math.abs(q.z0 - b.z0) < e, P.solid.some((k) => Math.abs(q.x1 - k.x1) < e), P.solid.some((k) => Math.abs(q.x0 - k.x0) < e)][s];
       if (street) facade(g, f, w, floors, style, r, em); else { f.face(wall, 0, w, 0, H + 0.7, 0, mul(tint, 0.6)); f.face(g.shadow, 0, w, 0, H, -0.05, [0, 0, 0]); }
       if (street) f.face(g.shadow, 0, w, 0, H + 0.6, -0.4, [0, 0, 0]);
       f.box(g.detail, 0, w, H + 0.7, H + 0.8, -0.3, 0.06, mul(style.trim, 0.6)); // parapet cap
@@ -305,14 +251,19 @@ export function* buildChunk(i: number, j: number, mats: CityMaterials): Generato
     for (let k = 0; k < 5; k++) road(pick(r, ["bottle", "tin", "box", "tin", "bag"]), r(), r() * 1.8 - 0.9);
     if (r() < 0.4) { const t = r(), side = r() < 0.5 ? 1 : -1; for (let k = 0; k < 3; k++) road("cone", t + k * 0.04, side * (0.85 - k * 0.25)); }
   }
+  // what the evening left behind: blood, footprints, bodies under sheets
+  for (let k = 1 + Math.floor(r() * 3); k > 0; k--) { const long = r() < 0.4, cell = long ? (r() < 0.33 ? 6 : 4) : Math.floor(r() * 4); if (r() < 0.5) markAt(g.marks, alongX(r()), zc + (r() - 0.5) * hz * 1.5, 0.012, 1.3 + r() * 1.3, r() * 6.28, cell, long); else markAt(g.marks, xc + (r() - 0.5) * hx * 1.5, alongZ(r()), 0.012, 1.3 + r() * 1.3, r() * 6.28, cell, long); }
+  if (r() < 0.6) markAt(g.marks, alongX(0.1 + r() * 0.8), o.z0 + 0.85, CURB + 0.016, 1.1 + r() * 0.5, r() * 6.28, r() < 0.6 ? 15 : Math.floor(r() * 4));
+  if (r() < 0.2) crime(g, spawns, alongX(0.1 + r() * 0.6), o.z0 - 0.1, 1 + Math.floor(r() * 3), r);
+  if (r() < 0.05) spawns.push({ x: alongX(0.2 + r() * 0.6), z: zc + (r() - 0.5) * hz * 1.2, type: "fix", yaw: r() * 6.28, seed: r() }); if (r() < 0.05) spawns.push({ x: xc + (r() - 0.5) * hx * 1.2, z: alongZ(0.2 + r() * 0.6), type: "fix", yaw: r() * 6.28, seed: r() });
   // abandoned cars half on the pavement
   if (r() < 0.62) cars.push({ x: alongX(0.2 + r() * 0.6), z: r() < 0.5 ? o.z0 - 0.35 : zc - hz + 0.35, type: "car", yaw: (r() < 0.5 ? 1 : -1) * Math.PI / 2 + (r() - 0.5) * 0.25, seed: r() });
   if (r() < 0.5) cars.push({ x: r() < 0.5 ? o.x0 - 0.35 : xc - hx + 0.35, z: alongZ(0.25 + r() * 0.5), type: "car", yaw: (r() < 0.5 ? 0 : Math.PI) + (r() - 0.5) * 0.25, seed: r() });
   void x1; void z1;
   const group = new THREE.Group(), geos: THREE.BufferGeometry[] = [];
-  for (const k of Object.keys(g) as (keyof CityMaterials)[]) {
-    if (g[k].empty) continue; yield; const geo = g[k].build(), m = new THREE.Mesh(geo, mats[k]); geos.push(geo); m.matrixAutoUpdate = false; m.name = k;
-    if (k === "shadow") { m.castShadow = true; shadowOnly(m); } else m.receiveShadow = k !== "sign"; if (k === "paint") m.renderOrder = 1;
+  for (const k of Object.keys(layers) as (keyof CityMaterials)[]) {
+    if (layers[k].empty) continue; yield; const geo = layers[k].build(), m = new THREE.Mesh(geo, mats[k]); geos.push(geo); m.matrixAutoUpdate = false; m.name = k;
+    if (k === "shadow") { m.castShadow = true; shadowOnly(m); } else m.receiveShadow = k !== "sign"; if (k === "paint" || k === "marks") m.renderOrder = 1;
     group.add(m);
   }
   return { i, j, rect: b, group, emitters: em, lamps, spawns, cars, geos };
@@ -322,8 +273,14 @@ export function* buildChunk(i: number, j: number, mats: CityMaterials): Generato
 export const VIEW = { x: 0, z: 0, fx: 0, fz: 1, t: 3, far: 70, lod: 16 };
 export function seen(x: number, z: number, m = 4): boolean { const dx = x - VIEW.x, dz = z - VIEW.z, l = dx * VIEW.fx + dz * VIEW.fz; return l > -m && l < VIEW.far && Math.abs(dx * VIEW.fz - dz * VIEW.fx) < Math.max(0, l) * VIEW.t + m; }
 
+/** On lighter levels the sky's shadow map holds buildings only and is redrawn once in a while; moving things get soft blobs instead. */
+export const SUN = { dynamic: true };
+type ShadowHook = (r: unknown, o: unknown, c: unknown, sc: THREE.Camera) => void;
+const casts = (sc: THREE.Camera) => SUN.dynamic || !(sc as THREE.OrthographicCamera).isOrthographicCamera;
+/** A visible moving mesh that also casts shadows. */
+export function mover(m: THREE.Mesh) { m.onBeforeShadow = ((_r, _o, _c, sc) => { m.geometry.drawRange.count = casts(sc) ? Infinity : 0; }) as ShadowHook as never; m.onBeforeRender = () => { m.geometry.drawRange.count = Infinity; }; }
 /** Draws a mesh into shadow maps only, never into the picture. */
-export function shadowOnly(m: THREE.Mesh) { m.onBeforeRender = () => { m.geometry.drawRange.count = 0; }; m.onBeforeShadow = () => { m.geometry.drawRange.count = Infinity; }; }
+export function shadowOnly(m: THREE.Mesh, moving = false) { m.onBeforeRender = () => { m.geometry.drawRange.count = 0; }; m.onBeforeShadow = ((_r, _o, _c, sc) => { m.geometry.drawRange.count = !moving || casts(sc) ? Infinity : 0; }) as ShadowHook as never; }
 
 /** Keeps the blocks around a point alive. */
 export class City {

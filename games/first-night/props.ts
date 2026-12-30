@@ -1,19 +1,21 @@
 // Loose street objects: bins, bags, boxes, leaves, abandoned cars, street lamps.
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { collide, groundY, seen, type Chunk, type Lamp } from "./city";
+import { collide, groundY, mover, seen, type Chunk, type Lamp } from "./city";
 import type { CarBody } from "./crowd";
-import { U, lit, patch } from "./materials";
+import { T, box, cyl, tint, type C } from "./kit";
+import { U, lit, patch, uDark } from "./materials";
 import { clamp, damp, rng, smooth } from "./util";
 
-type C = [number, number, number];
-function tint(g: THREE.BufferGeometry, c: C, m?: THREE.Matrix4): THREE.BufferGeometry {
-  let q = g.index ? g.toNonIndexed() : g; if (m) q = q.applyMatrix4(m); q.deleteAttribute("uv"); const n = q.attributes.position!.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set(c, i * 3); q.setAttribute("color", new THREE.BufferAttribute(a, 3)); return q;
-}
-const T = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
-const box = (w: number, h: number, d: number, c: C, m: THREE.Matrix4) => tint(new THREE.BoxGeometry(w, h, d), c, m), cyl = (a: number, b: number, h: number, c: C, m: THREE.Matrix4, n = 14, open = false) => tint(new THREE.CylinderGeometry(a, b, h, n, 1, open), c, m);
 function blob(r: number, c: C, seed: number, sy = 1) { const g = new THREE.IcosahedronGeometry(r, 2), p = g.attributes.position!, k = rng(seed), o = [k() * 9, k() * 9, k() * 9]; for (let i = 0; i < p.count; i++) { const x = p.getX(i) / r, y = p.getY(i) / r, z = p.getZ(i) / r, s = 1 + 0.1 * Math.sin(x * 5 + o[0]!) * Math.sin(z * 5 + o[1]!) + 0.05 * Math.sin(y * 13 + x * 7 + o[2]!); p.setXYZ(i, x * r * s, Math.max(y * r * s * sy, -r * sy * 0.8), z * r * s); } g.computeVertexNormals(); return tint(g, c); }
 
+/** A body under a sheet: a height field over head, chest and legs. */
+function sheet(): THREE.BufferGeometry {
+  const X = 12, Z = 28, L = [[0, 0.74, 0.125, 0.15, 0.24], [0, 0.36, 0.25, 0.34, 0.235], [0.27, 0.3, 0.08, 0.36, 0.13], [-0.27, 0.3, 0.08, 0.36, 0.13], [0.1, -0.26, 0.1, 0.52, 0.155], [-0.1, -0.26, 0.1, 0.52, 0.155], [0.1, -0.78, 0.07, 0.09, 0.25], [-0.11, -0.77, 0.07, 0.09, 0.24]] as const;
+  const h = (x: number, z: number) => { let y = 0; for (const [cx, cz, rx, rz, t] of L) { const d2 = ((x - cx) / rx) ** 2 + ((z - cz) / rz) ** 2; y = Math.max(y, d2 < 1 ? t * Math.sqrt(1 - d2) : 0, t * Math.exp(-d2 * 1.1) * 0.8); } const e = Math.max(Math.abs(x) / 0.4, Math.abs(z) / 0.98); return y * smooth(1.02, 0.72, e) + Math.sin(x * 21 + z * 5 + Math.sin(z * 9) * 2) * 0.01 * smooth(1, 0.6, e) + Math.sin(z * 31 + x * 13) * 0.006 - 0.15; };
+  const g = new THREE.PlaneGeometry(0.84, 2, X, Z).rotateX(-Math.PI / 2), p = g.attributes.position!; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setXYZ(i, x + Math.sin(z * 7) * 0.015, h(x, z), z + Math.sin(x * 11) * 0.02); } g.computeVertexNormals(); const t = tint(g, [0.55, 0.54, 0.5]), q = t.attributes.position!, c = t.attributes.color!;
+  for (let i = 0; i < q.count; i++) { const b = smooth(0.24, 0.05, Math.hypot(q.getX(i) - 0.06, (q.getZ(i) - 0.45) * 0.7) + 0.05 * Math.sin(q.getX(i) * 40) * Math.sin(q.getZ(i) * 33)); c.setXYZ(i, 0.55 - 0.33 * b, 0.54 - 0.52 * b, 0.5 - 0.48 * b); } return t;
+}
 function shapes(): Record<string, { g: THREE.BufferGeometry; e: C; m: number; n: number; rough: number }> {
   const k: C = [0.55, 0.55, 0.55], dk: C = [0.05, 0.05, 0.05];
   const tub = new THREE.CylinderGeometry(0.40, 0.31, 0.92, 4, 1); tub.rotateY(Math.PI / 4); tub.scale(1, 1, 1.12); const ribs = [0.2, 0.42].map((y) => box(0.58 - (0.42 - y) * 0.12, 0.03, 0.66 - (0.42 - y) * 0.12, [0.42, 0.42, 0.42], T(0, y - 0.05, 0)));
@@ -21,7 +23,10 @@ function shapes(): Record<string, { g: THREE.BufferGeometry; e: C; m: number; n:
   const can: THREE.BufferGeometry[] = [cyl(0.29, 0.25, 0.72, [0.5, 0.51, 0.53], T(0, 0, 0), 20), cyl(0.31, 0.31, 0.04, [0.42, 0.43, 0.45], T(0, 0.37, 0), 20), cyl(0.05, 0.3, 0.09, [0.5, 0.51, 0.53], T(0, 0.43, 0), 20), box(0.14, 0.03, 0.03, dk, T(0, 0.49, 0))]; for (let i = 0; i < 20; i++) { const a = (i / 20) * 6.283; can.push(box(0.025, 0.62, 0.02, [0.4, 0.41, 0.43], T(Math.sin(a) * 0.275, 0, Math.cos(a) * 0.275, 0, a))); }
   const cone = [cyl(0.03, 0.15, 0.5, [0.8, 0.2, 0.04], T(0, 0.04, 0), 14), cyl(0.082, 0.112, 0.12, [0.85, 0.85, 0.82], T(0, 0.09, 0), 14, true), box(0.38, 0.04, 0.38, [0.6, 0.14, 0.03], T(0, -0.23, 0))];
   const carton = [box(0.46, 0.34, 0.36, [0.42, 0.3, 0.18], T(0, 0, 0)), box(0.47, 0.02, 0.07, [0.6, 0.5, 0.34], T(0, 0.165, 0)), box(0.2, 0.01, 0.38, [0.38, 0.27, 0.16], T(0.3, 0.2, 0, 0, 0, 0.5)), box(0.2, 0.01, 0.38, [0.38, 0.27, 0.16], T(-0.3, 0.2, 0, 0, 0, -0.6))];
+  const wood: C = [0.3, 0.2, 0.12], st: C = [0.34, 0.34, 0.33], bench: THREE.BufferGeometry[] = []; for (let q = 0; q < 3; q++) bench.push(box(1.7, 0.035, 0.11, wood, T(0, 0.02, -0.14 + q * 0.13)), box(1.7, 0.11, 0.035, wood, T(0, 0.18 + q * 0.14, -0.24 - q * 0.03, 0.18))); for (const e of [-0.7, 0.7]) bench.push(box(0.05, 0.42, 0.42, dk, T(e, -0.2, -0.02)), box(0.05, 0.5, 0.05, dk, T(e, 0.25, -0.27, 0.18)));
+  const stone = [box(0.62, 0.8, 0.14, st, T(0, -0.1, 0)), cyl(0.31, 0.31, 0.14, st, T(0, 0.3, 0, Math.PI / 2), 16), box(0.8, 0.12, 0.3, [0.28, 0.28, 0.27], T(0, -0.5, 0)), box(0.06, 0.34, 0.16, [0.2, 0.2, 0.2], T(0, 0.22, 0)), box(0.22, 0.06, 0.16, [0.2, 0.2, 0.2], T(0, 0.27, 0))];
   return {
+    bench: { g: mergeGeometries(bench)!, e: [0.86, 0.42, 0.28], m: 16, n: 40, rough: 0.7 }, stone: { g: mergeGeometries(stone)!, e: [0.35, 0.56, 0.12], m: 22, n: 60, rough: 0.85 }, shroud: { g: sheet(), e: [0.3, 0.15, 0.92], m: 26, n: 30, rough: 0.82 },
     bin: { g: mergeGeometries(wheelie)!, e: [0.3, 0.53, 0.35], m: 12, n: 150, rough: 0.45 }, can: { g: mergeGeometries(can)!, e: [0.3, 0.42, 0.3], m: 9, n: 90, rough: 0.35 },
     bag: { g: mergeGeometries([blob(0.3, [0.035, 0.035, 0.04], 1, 0.85), cyl(0.09, 0.03, 0.14, [0.03, 0.03, 0.035], T(0.02, 0.3, 0.02, 0.2), 8)])!, e: [0.27, 0.22, 0.27], m: 4, n: 170, rough: 0.25 },
     box: { g: mergeGeometries(carton)!, e: [0.23, 0.17, 0.18], m: 1.5, n: 190, rough: 0.9 }, cone: { g: mergeGeometries(cone)!, e: [0.19, 0.25, 0.19], m: 2, n: 60, rough: 0.55 },
@@ -31,8 +36,10 @@ function shapes(): Record<string, { g: THREE.BufferGeometry; e: C; m: number; n:
 const BIN: C[] = [[0.12, 0.3, 0.16], [0.09, 0.13, 0.24], [0.2, 0.2, 0.21], [0.36, 0.26, 0.05], [0.3, 0.09, 0.07]];
 
 interface Body { type: string; x: number; y: number; z: number; q: THREE.Quaternion; vx: number; vy: number; vz: number; w: THREE.Vector3; awake: boolean; chunk: Chunk; col: THREE.Color; cd: number }
-export interface PropEvents { knock(type: string, x: number, z: number, speed: number): void; lamp(x: number, z: number): void; carHit(speed: number, x: number, z: number): void }
-interface Wreck { x: number; z: number; yaw: number; vx: number; vz: number; w: number; chunk: Chunk; col: THREE.Color; cd: number; roof: number }
+export interface PropEvents { knock(type: string, x: number, z: number, speed: number): void; lamp(x: number, z: number): void; carHit(speed: number, x: number, z: number, w: Wreck): void; /** the car drove over a repair box; true when it was used up */ fix(k: Fix): boolean; beep(x: number, z: number): void }
+export interface Fix { x: number; z: number; yaw: number; key: string; chunk: Chunk }
+/** drive: seconds it still runs wild, smash: how hard that ended; armed: may burn after a hit. */
+export interface Wreck { alarm: number; armed: boolean; drive: number; turn: number; smash: number; x: number; z: number; yaw: number; vx: number; vz: number; w: number; chunk: Chunk; col: THREE.Color; cd: number; roof: number }
 interface LampState { l: Lamp; a: number; v: number; fx: number; fz: number; down: boolean; on: number }
 
 /** A generic four-door saloon for abandoned cars. */
@@ -53,15 +60,28 @@ function saloon(): { body: THREE.BufferGeometry; trim: THREE.BufferGeometry } {
 }
 
 /** Uploads only the instances in use. */
-function send(m: THREE.InstancedMesh) { for (const [a, k] of [[m.instanceMatrix, 16], [m.instanceColor, 3]] as const) if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, m.count) * k); a.needsUpdate = true; } }
+function send(m: THREE.InstancedMesh) { m.visible = m.count > 0; if (!m.visible) return; for (const [a, k] of [[m.instanceMatrix, 16], [m.instanceColor, 3]] as const) if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, m.count) * k); a.needsUpdate = true; } }
+/** Pools of coloured light on the ground, for things too small to deserve a lamp. */
+class Glows extends THREE.InstancedMesh {
+  constructor() { super(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, vertexShader: "varying vec2 v; varying vec3 c; void main(){ v=uv*2.-1.; c=instanceColor; gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.); }", fragmentShader: "varying vec2 v; varying vec3 c; void main(){ float r=max(0.,1.-length(v)); gl_FragColor=vec4(c*r*r,1.); }" }), 40); this.frustumCulled = false; this.renderOrder = 3; this.setColorAt(0, new THREE.Color()); this.count = 0; }
+  put(x: number, z: number, yaw: number, w: number, l: number, r: number, g: number, b: number) { if (this.count >= 40 || !seen(x, z, l)) return; dummy.position.set(x, groundY(x, z) + 0.03, z); dummy.rotation.set(0, yaw, 0, "YXZ"); dummy.scale.set(w, 1, l); dummy.updateMatrix(); this.setMatrixAt(this.count, dummy.matrix); this.setColorAt(this.count++, gc.setRGB(r, g, b)); }
+}
+const gc = new THREE.Color();
 const NL = 420, MAXL = 220, dummy = new THREE.Object3D(), mtx = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), tq = new THREE.Quaternion(), tv = new THREE.Vector3();
 export class Props {
   private defs = shapes(); private mesh: Record<string, THREE.InstancedMesh> = {}; bodies: Body[] = []; wrecks: Wreck[] = []; lamps: LampState[] = []; private known = new Set<Chunk>(); private felled = new Map<string, LampState>();
   private lp: THREE.InstancedMesh; private lh: THREE.InstancedMesh; private wb: THREE.InstancedMesh; private wt: THREE.InstancedMesh;
   private leaf: THREE.InstancedMesh; private L = { p: new Float32Array(NL * 3), v: new Float32Array(NL * 3), r: new Float32Array(NL * 3), w: new Float32Array(NL * 3), s: new Float32Array(NL), awake: new Float32Array(NL) };
+  glows = new Glows(); kits: Fix[] = []; private taken = new Map<string, number>(); private box: THREE.InstancedMesh; private sign: THREE.InstancedMesh; private clock = 0;
+  /** 1 while the power is out. */
+  dark = 0;
   constructor(scene: THREE.Scene, private ev: PropEvents) {
-    const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number, shadow = true) => { const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.castShadow = shadow; o.receiveShadow = true; scene.add(o); return o; };
+    const inst = (g: THREE.BufferGeometry, m: THREE.Material, n: number, shadow = true) => { const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.castShadow = shadow; o.receiveShadow = true; if (shadow) mover(o); scene.add(o); return o; };
     for (const [k, d] of Object.entries(this.defs)) { const m = lit(new THREE.MeshLambertMaterial({ vertexColors: true, side: k === "cone" ? THREE.DoubleSide : THREE.FrontSide })); this.mesh[k] = inst(d.g, m, d.n, d.m >= 1); this.mesh[k]!.setColorAt(0, new THREE.Color()); }
+    { // a repair box: dark green tin with a glowing wrench on the lid and the sides
+      const c: C = [0.05, 0.13, 0.08], d: C = [0.03, 0.05, 0.04], W: C = [1, 1, 1]; this.box = inst(mergeGeometries([box(0.62, 0.34, 0.4, c, T(0, 0.17, 0)), box(0.65, 0.05, 0.43, d, T(0, 0.3, 0)), box(0.2, 0.03, 0.03, d, T(0, 0.42, 0)), box(0.03, 0.09, 0.03, d, T(-0.1, 0.38, 0)), box(0.03, 0.09, 0.03, d, T(0.1, 0.38, 0)), box(0.07, 0.07, 0.02, [0.3, 0.3, 0.3], T(-0.2, 0.28, 0.215)), box(0.07, 0.07, 0.02, [0.3, 0.3, 0.3], T(0.2, 0.28, 0.215))])!, lit(new THREE.MeshLambertMaterial({ vertexColors: true })), 24);
+      const wr = (m: THREE.Matrix4) => [box(0.26, 0.045, 0.012, W, T(0, 0, 0)), box(0.05, 0.05, 0.012, W, T(0.14, 0.035, 0, 0, 0, 0.5)), box(0.05, 0.05, 0.012, W, T(0.14, -0.035, 0, 0, 0, -0.5)), box(0.06, 0.09, 0.012, W, T(-0.14, 0, 0))].map((g) => g.applyMatrix4(m)); this.sign = inst(mergeGeometries([...wr(T(0, 0.15, 0.208, 0, 0, 0.5)), ...wr(T(0, 0.15, -0.208, 0, Math.PI, 0.5)), ...wr(T(0, 0.335, 0, -Math.PI / 2, 0, 0.5))])!, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 1.5, 0.6) }), 24, false); scene.add(this.glows);
+    }
     const mt = lit(new THREE.MeshLambertMaterial({ vertexColors: true })), c: C = [0.1, 0.12, 0.12];
     const pole = mergeGeometries([cyl(0.09, 0.12, 0.7, c, T(0, 0.35, 0), 10), cyl(0.045, 0.07, 4.6, c, T(0, 3, 0), 10), cyl(0.11, 0.11, 0.04, c, T(0, 0.72, 0), 10), cyl(0.03, 0.035, 1.1, c, T(0, 5.25, 0.5, 1.25), 8), box(0.24, 0.1, 0.55, c, T(0, 5.38, 1.12, -0.08)), cyl(0.07, 0.07, 0.03, c, T(0, 4.5, 0), 10)])!;
     this.lp = inst(pole, mt, MAXL); const hm = patch(new THREE.MeshLambertMaterial({ color: 0x201810, emissive: 0xffa050, emissiveIntensity: 14 }), "lamphead", (s) => { s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "#ifdef USE_INSTANCING_COLOR\n#endif\ntotalEmissiveRadiance*=vColor.r;"); }); this.lh = inst(tint(new THREE.BoxGeometry(0.19, 0.035, 0.46), [1, 1, 1], T(0, 5.32, 1.13, -0.08)), hm, MAXL, false); (hm as THREE.MeshLambertMaterial).vertexColors = true; this.lh.setColorAt(0, new THREE.Color());
@@ -73,20 +93,30 @@ export class Props {
   }
   private n = NL;
   quality(leaves: number) { this.n = this.leaf.count = Math.min(NL, leaves); }
-  clear() { this.bodies = []; this.wrecks = []; this.lamps = []; this.known.clear(); this.felled.clear(); for (let i = 0; i < NL; i++) this.L.p[i * 3 + 1] = -99; }
+  /** Soft contact shadows under heavy things. */
+  blobs(add: (x: number, z: number, yaw: number, w: number, l: number, k: number) => void) { for (const w of this.wrecks) if (seen(w.x, w.z, 6)) add(w.x, w.z, w.yaw, 2.3, 5, 0.75); for (const b of this.bodies) if (b.y < 0.9 && this.defs[b.type]!.m > 3 && seen(b.x, b.z, 2)) add(b.x, b.z, 0, 1.1, 1.1, 0.6); }
+  clear() { this.bodies = []; this.wrecks = []; this.lamps = []; this.kits = []; this.taken.clear(); this.dark = 0; this.known.clear(); this.felled.clear(); for (let i = 0; i < NL; i++) this.L.p[i * 3 + 1] = -99; }
   sync(chunks: Map<string, Chunk>, cx: number, cz: number) {
-    const live = new Set(chunks.values()); this.bodies = this.bodies.filter((b) => live.has(b.chunk)); this.wrecks = this.wrecks.filter((w) => live.has(w.chunk));
+    const live = new Set(chunks.values()); this.bodies = this.bodies.filter((b) => live.has(b.chunk)); this.wrecks = this.wrecks.filter((w) => live.has(w.chunk)); this.kits = this.kits.filter((k) => live.has(k.chunk));
     for (const c of live) if (!this.known.has(c)) {
-      for (const s of c.spawns) { const q = { x: s.x, z: s.z }; collide(q, 0.32); if (Math.hypot(q.x - cx, q.z - cz) < 5) continue; const e = this.defs[s.type]!.e, lay = s.type === "bottle" || s.type === "tin" || (s.type === "can" && s.seed > 0.7) || (s.type === "bin" && s.seed > 0.86), o = new THREE.Quaternion().setFromEuler(new THREE.Euler(lay ? Math.PI / 2 : 0, s.yaw, 0, "YXZ")); this.bodies.push({ type: s.type, x: q.x, y: groundY(q.x, q.z) + (lay ? e[2] : e[1]), z: q.z, q: o, vx: 0, vy: 0, vz: 0, w: new THREE.Vector3(), awake: false, chunk: c, cd: 0, col: s.type === "bin" ? new THREE.Color(...BIN[Math.floor(s.seed * 5)]!).multiplyScalar(1.9) : new THREE.Color(1, 1, 1).multiplyScalar(0.8 + s.seed * 0.4) }); }
-      for (const s of c.cars) { if (Math.hypot(s.x - cx, s.z - cz) < 9) continue; const pal: C[] = [[0.32, 0.05, 0.04], [0.35, 0.36, 0.37], [0.05, 0.08, 0.16], [0.03, 0.03, 0.035], [0.5, 0.49, 0.45], [0.09, 0.17, 0.13], [0.42, 0.3, 0.08]]; this.wrecks.push({ x: s.x, z: s.z, yaw: s.yaw, vx: 0, vz: 0, w: 0, chunk: c, col: new THREE.Color(...pal[Math.floor(s.seed * 7)]!), cd: 0, roof: 0 }); }
+      for (const s of c.spawns) { const q = { x: s.x, z: s.z }; collide(q, 0.32); if (Math.hypot(q.x - cx, q.z - cz) < 8.5) continue; if (s.type === "fix") { const key = `${s.x.toFixed(1)},${s.z.toFixed(1)}`; if ((this.taken.get(key) ?? -999) < this.clock - 240) { collide(q, 0.5); this.kits.push({ x: q.x, z: q.z, yaw: s.yaw, key, chunk: c }); } continue; } const e = this.defs[s.type]!.e, lay = s.type === "bottle" || s.type === "tin" || (s.type === "can" && s.seed > 0.7) || (s.type === "bin" && s.seed > 0.86), o = new THREE.Quaternion().setFromEuler(new THREE.Euler(lay ? Math.PI / 2 : 0, s.yaw, 0, "YXZ")); this.bodies.push({ type: s.type, x: q.x, y: groundY(q.x, q.z) + (lay ? e[2] : e[1]), z: q.z, q: o, vx: 0, vy: 0, vz: 0, w: new THREE.Vector3(), awake: false, chunk: c, cd: 0, col: s.type === "bin" ? new THREE.Color(...BIN[Math.floor(s.seed * 5)]!).multiplyScalar(1.9) : new THREE.Color(1, 1, 1).multiplyScalar(0.8 + s.seed * 0.4) }); }
+      for (const s of c.cars) { if (Math.hypot(s.x - cx, s.z - cz) < 9) continue; const pal: C[] = [[0.32, 0.05, 0.04], [0.35, 0.36, 0.37], [0.05, 0.08, 0.16], [0.03, 0.03, 0.035], [0.5, 0.49, 0.45], [0.09, 0.17, 0.13], [0.42, 0.3, 0.08]]; this.wrecks.push({ x: s.x, z: s.z, yaw: s.yaw, vx: 0, vz: 0, w: 0, chunk: c, col: new THREE.Color(...pal[Math.floor(s.seed * 7)]!), cd: 0, roof: 0, alarm: 0, armed: (s.seed * 13) % 1 < 0.3, drive: 0, turn: 0, smash: 0 }); }
     }
     this.known = live; this.lamps = []; for (const c of live) for (const l of c.lamps) { const f = this.felled.get(l.key); this.lamps.push(f ?? { l, a: 0, v: 0, fx: 0, fz: 0, down: false, on: l.seed < 0.1 ? 0 : 1 }); } if (this.lamps.length > MAXL) this.lamps.length = MAXL;
     const count: Record<string, number> = {}; this.bodies = this.bodies.filter((b) => (count[b.type] = (count[b.type] ?? 0) + 1) <= this.defs[b.type]!.n); if (this.wrecks.length > 60) this.wrecks.length = 60;
   }
   /** Lit head position of a lamp and its current strength (flicker included). */
-  head(s: LampState, out: THREE.Vector3): number { const t = U.uTime.value, f = s.l.seed; out.set(s.l.x + s.l.dx * 1.15, 5.25, s.l.z + s.l.dz * 1.15); if (s.down) return 0; return s.on * (f > 0.86 ? (Math.sin(t * 13 + f * 90) * Math.sin(t * 4.7 + f * 50) > -0.25 ? 1 : 0.12) : 1); }
+  head(s: LampState, out: THREE.Vector3): number { const t = U.uTime.value, f = s.l.seed; out.set(s.l.x + s.l.dx * 1.15, 5.25, s.l.z + s.l.dz * 1.15); if (s.down) return 0; return (1 - this.dark) * s.on * (f > 0.86 ? (Math.sin(t * 13 + f * 90) * Math.sin(t * 4.7 + f * 50) > -0.25 ? 1 : 0.12) : 1); }
+  /** Throws loose things and abandoned cars away from an explosion. */
+  blast(x: number, z: number, r: number) {
+    const R = () => Math.random() - 0.5; for (const b of this.bodies) { const dx = b.x - x, dz = b.z - z, l = Math.max(0.1, Math.hypot(dx, dz)); if (l > r * 1.4) continue; const f = ((1.4 - l / r) * 11) / (1 + this.defs[b.type]!.m * 0.06); b.vx = (dx / l) * f; b.vy = f * 0.7; b.vz = (dz / l) * f; b.w.set(R(), R(), R()).multiplyScalar(f * 2); b.awake = true; }
+    for (const w of this.wrecks) { const dx = w.x - x, dz = w.z - z, l = Math.max(0.1, Math.hypot(dx, dz)); if (l > r * 1.3) continue; const f = (1.3 - l / r) * 7; w.vx += (dx / l) * f; w.vz += (dz / l) * f; w.w += R() * f * 0.6; w.col.lerp(gc.setRGB(0.02, 0.02, 0.02), 0.7); }
+  }
   update(dt: number, car: CarBody, cam: THREE.Vector3, wind: THREE.Vector2, shove: (k: number) => void, push: (dx: number, dz: number) => void) {
-    const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), sp = Math.hypot(car.vx, car.vz);
+    const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), sp = Math.hypot(car.vx, car.vz), t0 = (this.clock += dt); this.glows.count = 0;
+    // --- repair boxes
+    let kn = 0, got: Fix | null = null; for (const k of this.kits) { const dx = k.x - car.x, dz = k.z - car.z; if (Math.abs(dx * fz - dz * fx) < car.hw + 0.55 && Math.abs(dx * fx + dz * fz) < car.hl + 0.55) got = k; if (kn >= 24 || !seen(k.x, k.z, 2)) continue; dummy.position.set(k.x, groundY(k.x, k.z), k.z); dummy.rotation.set(0, k.yaw, 0, "YXZ"); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); this.box.setMatrixAt(kn, dummy.matrix); this.sign.setMatrixAt(kn++, dummy.matrix); const q = 0.05 + 0.02 * Math.sin(t0 * 2 + k.x); this.glows.put(k.x, k.z, 0, 1.9, 1.9, q * 0.35, q * 1.4, q * 0.6); }
+    this.box.count = this.sign.count = kn; send(this.box); send(this.sign); if (got && this.ev.fix(got)) { this.taken.set(got.key, t0); this.kits.splice(this.kits.indexOf(got), 1); }
     // --- rigid bodies
     const cnt: Record<string, number> = {};
     for (const b of this.bodies) {
@@ -112,22 +142,25 @@ export class Props {
     }
     for (const [k, me] of Object.entries(this.mesh)) { me.count = cnt[k] ?? 0; send(me); }
     // --- abandoned cars: heavy, but they give way
-    let wn = 0; this.wrecks.forEach((w) => {
-      w.cd -= dt; const dx = w.x - car.x, dz = w.z - car.z; if (dx * dx + dz * dz < 30) for (const a of [1.4, 0, -1.4]) for (const b of [1.35, 0, -1.35]) {
-        const px = w.x + Math.sin(w.yaw) * b, pz = w.z + Math.cos(w.yaw) * b, qx = car.x + fx * a, qz = car.z + fz * a, ex = px - qx, ez = pz - qz, l = Math.hypot(ex, ez), o = 1.76 - l; if (o <= 0 || l < 1e-3) continue;
-        const nx = ex / l, nz = ez / l, rv = (car.vx - w.vx) * nx + (car.vz - w.vz) * nz; w.x += nx * o * 0.35; w.z += nz * o * 0.35; push(-nx * o * 0.65, -nz * o * 0.65); if (rv > 0) { w.vx += nx * rv * 0.55; w.vz += nz * rv * 0.55; w.w += b * (Math.cos(w.yaw) * nx - Math.sin(w.yaw) * nz) * rv * 0.18; shove(1 - Math.min(0.5, rv * 0.035)); if (w.cd < 0 && rv > 1.5) { w.cd = 0.5; this.ev.carHit(rv, (px + qx) / 2, (pz + qz) / 2); } }
+    const give = clamp(0.65 / car.push ** 0.7, 0.1, 0.85); let wn = 0; this.wrecks.forEach((w) => {
+      if (w.alarm > 0) { const was = w.alarm; w.alarm = Math.max(0, w.alarm - dt); if (Math.floor(was / 0.8) !== Math.floor(w.alarm / 0.8)) this.ev.beep(w.x, w.z); if (w.alarm % 0.8 < 0.4) for (const [a, b] of [[1, 2.4], [-1, 2.4], [1, -2.4], [-1, -2.4]] as const) this.glows.put(w.x + Math.cos(w.yaw) * a + Math.sin(w.yaw) * b, w.z - Math.sin(w.yaw) * a + Math.cos(w.yaw) * b, 0, 1.2, 1.2, 0.9, 0.38, 0.04); }
+      if (w.drive > 0) { w.drive -= dt; w.yaw += w.turn * dt; w.vx = Math.sin(w.yaw) * 17; w.vz = Math.cos(w.yaw) * 17; w.w = 0; this.glows.put(w.x + Math.sin(w.yaw) * 8, w.z + Math.cos(w.yaw) * 8, w.yaw, 2.6, 7, 0.9, 0.8, 0.62); }
+      w.cd -= dt; const dx = w.x - car.x, dz = w.z - car.z; if (dx * dx + dz * dz < 30) for (const a of [car.hl - 0.9, 0, 0.9 - car.hl]) for (const b of [1.35, 0, -1.35]) {
+        const px = w.x + Math.sin(w.yaw) * b, pz = w.z + Math.cos(w.yaw) * b, qx = car.x + fx * a, qz = car.z + fz * a, ex = px - qx, ez = pz - qz, l = Math.hypot(ex, ez), o = car.hw + 0.78 - l; if (o <= 0 || l < 1e-3) continue;
+        const nx = ex / l, nz = ez / l, rv = (car.vx - w.vx) * nx + (car.vz - w.vz) * nz; w.x += nx * o * (1 - give); w.z += nz * o * (1 - give); push(-nx * o * give, -nz * o * give); if (rv > 0) { if (w.drive > 0) { w.drive = 0; w.smash = rv; } w.vx += nx * rv * (1 - give) * 1.5; w.vz += nz * rv * (1 - give) * 1.5; w.w += b * (Math.cos(w.yaw) * nx - Math.sin(w.yaw) * nz) * rv * 0.18; shove(1 - Math.min(0.5, rv * 0.035)); if (w.cd < 0 && rv > 1.5) { w.cd = 0.5; this.ev.carHit(rv, (px + qx) / 2, (pz + qz) / 2, w); } }
       }
-      const f = Math.exp(-3.2 * dt); w.x += w.vx * dt; w.z += w.vz * dt; w.yaw += w.w * dt; w.vx *= f; w.vz *= f; w.w *= f; for (const b of [1.35, -1.35]) { const p = { x: w.x + Math.sin(w.yaw) * b, z: w.z + Math.cos(w.yaw) * b }, q = { ...p }; if (collide(q, 0.86)) { w.x += q.x - p.x; w.z += q.z - p.z; } }
+      const f = Math.exp(-3.2 * dt); w.x += w.vx * dt; w.z += w.vz * dt; w.yaw += w.w * dt; w.vx *= f; w.vz *= f; w.w *= f; for (const b of [1.35, -1.35]) { const p = { x: w.x + Math.sin(w.yaw) * b, z: w.z + Math.cos(w.yaw) * b }, q = { ...p }, n = { x: 0, z: 0 }; if (collide(q, 0.86, n)) { w.x += q.x - p.x; w.z += q.z - p.z; if (w.drive > 0 && Math.abs(w.vx * n.x + w.vz * n.z) > 4) { w.drive = 0; w.smash = 15; w.vx *= -0.15; w.vz *= -0.15; w.w = (Math.random() - 0.5) * 3; } } }
       if (!seen(w.x, w.z, 6)) return; const i = wn++; const hy = (groundY(w.x + Math.cos(w.yaw) * 0.76, w.z - Math.sin(w.yaw) * 0.76) - groundY(w.x - Math.cos(w.yaw) * 0.76, w.z + Math.sin(w.yaw) * 0.76)) / 1.52, y = (groundY(w.x + Math.cos(w.yaw) * 0.76, w.z - Math.sin(w.yaw) * 0.76) + groundY(w.x - Math.cos(w.yaw) * 0.76, w.z + Math.sin(w.yaw) * 0.76)) / 2;
       dummy.position.set(w.x, y, w.z); dummy.rotation.set(0, w.yaw, hy, "YXZ"); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); this.wb.setMatrixAt(i, dummy.matrix); this.wt.setMatrixAt(i, dummy.matrix); this.wb.setColorAt(i, w.col);
     });
     this.wb.count = this.wt.count = wn; send(this.wb); send(this.wt);
     // --- lamps
+    uDark.value = this.dark;
     const hp = new THREE.Vector3(), lc = new THREE.Color();
     let ln = 0; this.lamps.forEach((s) => {
-      const dx = s.l.x - car.x, dz = s.l.z - car.z; if (!s.down && dx * dx + dz * dz < 9) { const lx = dx * fz - dz * fx, lz = dx * fx + dz * fz; if (Math.abs(lx) < car.hw + 0.1 && Math.abs(lz) < car.hl + 0.1) { if (sp > 3.5) { s.down = true; s.fx = car.vx / sp; s.fz = car.vz / sp; s.v = 0.8 + sp * 0.06; this.felled.set(s.l.key, s); this.ev.lamp(s.l.x, s.l.z); shove(0.82); } else { const k = car.hl + 0.1 - Math.abs(lz); push(-fx * k * Math.sign(lz), -fz * k * Math.sign(lz)); shove(0.3); } } }
+      const dx = s.l.x - car.x, dz = s.l.z - car.z; if (!s.l.bare && !s.down && dx * dx + dz * dz < 9) { const lx = dx * fz - dz * fx, lz = dx * fx + dz * fz; if (Math.abs(lx) < car.hw + 0.1 && Math.abs(lz) < car.hl + 0.1) { if (sp > 3.5) { s.down = true; s.fx = car.vx / sp; s.fz = car.vz / sp; s.v = 0.8 + sp * 0.06; this.felled.set(s.l.key, s); this.ev.lamp(s.l.x, s.l.z); shove(0.82); } else { const k = car.hl + 0.1 - Math.abs(lz); push(-fx * k * Math.sign(lz), -fz * k * Math.sign(lz)); shove(0.3); } } }
       if (s.down && s.a < 1.5) { s.v += Math.sin(s.a + 0.15) * 5 * dt; s.a += s.v * dt; if (s.a >= 1.5) { s.a = 1.5; s.v = 0; } }
-      if (!seen(s.l.x, s.l.z, 7)) return; const i = ln++; dummy.position.set(s.l.x, 0.05, s.l.z); dummy.scale.set(1, 1, 1); dummy.quaternion.setFromAxisAngle(tv.set(0, 1, 0), Math.atan2(s.l.dx, s.l.dz)); if (s.a) dummy.quaternion.premultiply(tq.setFromAxisAngle(tv.set(s.fz, 0, -s.fx).normalize(), s.a)); dummy.updateMatrix(); this.lp.setMatrixAt(i, dummy.matrix); this.lh.setMatrixAt(i, dummy.matrix); const k = this.head(s, hp); lc.setRGB(k, k, k); this.lh.setColorAt(i, lc);
+      if (s.l.bare || !seen(s.l.x, s.l.z, 7)) return; const i = ln++; dummy.position.set(s.l.x, 0.05, s.l.z); dummy.scale.set(1, 1, 1); dummy.quaternion.setFromAxisAngle(tv.set(0, 1, 0), Math.atan2(s.l.dx, s.l.dz)); if (s.a) dummy.quaternion.premultiply(tq.setFromAxisAngle(tv.set(s.fz, 0, -s.fx).normalize(), s.a)); dummy.updateMatrix(); this.lp.setMatrixAt(i, dummy.matrix); this.lh.setMatrixAt(i, dummy.matrix); const k = this.head(s, hp); lc.setRGB(k, k, k); this.lh.setColorAt(i, lc);
     });
     this.lp.count = this.lh.count = ln; send(this.lp); send(this.lh);
     // --- leaves

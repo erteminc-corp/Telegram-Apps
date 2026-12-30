@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#07090d" />
-    <title>Перша ніч</title>
+    <meta name="theme-color" content="#0a0a0a" />
+    <title>Об’їзд</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="./style.css" />
   </head>
@@ -12,42 +12,48 @@
     <canvas id="view"></canvas>
     <div id="fps" hidden></div>
     <div id="hud" hidden>
-      <div class="top"><div class="score"><b id="score">0</b><span id="dist">0 м</span></div><button id="pause" aria-label="Пауза"><i></i><i></i></button></div>
-      <div class="hp" role="meter" aria-label="Стан машини"><i id="hp"></i></div>
+      <div id="steer"><i id="knob"></i><span id="brakehint" data-t="brakeHere"></span></div>
+      <div id="wheel"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" /><circle cx="50" cy="50" r="11" /><path d="M9 46h30M61 46h30M50 61v31" /></svg></div>
+      <div class="arrows"><button id="goleft" data-a="left"><svg viewBox="0 0 24 24"><path d="M15.5 4 7 12l8.5 8" /></svg></button><button id="goright" data-a="right"><svg viewBox="0 0 24 24"><path d="M8.5 4 17 12l-8.5 8" /></svg></button></div>
+      <div class="pedals"><button id="brake"><span data-t="brake"></span></button><button id="gas"><span data-t="gas"></span></button></div>
+      <div class="top">
+        <div class="score"><b id="score">0</b><span id="dist"></span><div class="hp" role="meter" data-a="hp"><i id="hp"></i></div><div id="ammo"><i></i></div><div id="shell" hidden><i></i></div><p id="nuts"><svg viewBox="0 0 24 24"><path d="M12 2.5 20.5 7.3v9.4L12 21.5 3.5 16.7V7.3z" /><circle cx="12" cy="12" r="3.6" /></svg><b></b></p></div>
+        <div class="speed"><b id="speed">0</b><span id="unit"></span></div>
+        <div class="side"><button id="pause" data-a="pause"><i></i><i></i></button><button id="view2" data-a="camera"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z" /><circle cx="12" cy="13" r="4" /></svg></button><button id="horn" data-a="horn"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l7 5V4L7 9zM17.5 8.5a5 5 0 0 1 0 7M20 5.5a9 9 0 0 1 0 13" /></svg></button></div>
+      </div>
+      <div id="event" hidden><b></b><span></span><i id="arrow"><svg viewBox="0 0 24 24"><path d="M12 3 19 20l-7-4-7 4z" /></svg><em></em></i><u></u></div>
       <p id="toast" aria-live="polite"></p>
-      <div id="steer"><i id="knob"></i></div>
-      <div class="pedals"><button id="brake" aria-label="Гальмо, назад"><span>Гальмо</span></button><button id="gas" aria-label="Газ"><span>Газ</span></button></div>
-      <div class="speed"><b id="speed">0</b><span>км/год</span></div>
     </div>
     <main id="menu" class="screen">
-      <h1>Перша <br />ніч</h1>
-      <p id="tag">Місто впало годину тому. Їдь.</p>
-      <p id="best"></p>
-      <button class="go" id="play" disabled>Завантаження…</button>
-      <button class="link" data-open="settings">Налаштування</button>
+      <div id="langs"></div>
+      <h1 class="sign"><span data-t="name">Об’їзд</span></h1>
+      <p id="tag" data-t="tag"></p>
+      <button class="go" id="play" data-t="loading" disabled></button>
+      <button class="plain" id="shop" disabled><span data-t="garage"></span><span id="purse"></span></button>
+      <div class="foot wrap"><button class="link" data-open="settings" data-t="settings"></button><button class="link" data-open="notes" data-t="notes"></button><button class="link" id="tale" data-t="story"></button></div>
+      <span id="best"></span>
     </main>
-    <section id="paused" class="screen" hidden><h2>Пауза</h2><button class="go" id="resume">Їхати далі</button><button class="link" data-open="settings">Налаштування</button><button class="link" id="quit">Завершити поїздку</button></section>
-    <section id="over" class="screen" hidden><h2>Машина не витримала</h2><dl id="stats"></dl><button class="go" id="again">Ще раз</button><button class="link" id="home">До меню</button></section>
-    <section id="settings" class="screen solid" hidden>
-      <h2>Налаштування</h2>
-      <label>Музика<input type="range" id="v-music" min="0" max="100" /></label>
-      <label>Крики, двигун, удари<input type="range" id="v-sfx" min="0" max="100" /></label>
-      <label>Дощ, вітер, місто<input type="range" id="v-amb" min="0" max="100" /></label>
-      <h3>Графіка</h3>
-      <div id="gfx"></div>
-      <p id="resnow"></p>
-      <label class="check"><input type="checkbox" id="film" />Ефект плівки й зернистість</label>
-      <label class="check"><input type="checkbox" id="auto" />Автогаз: машина їде сама, ти кермуєш</label>
-      <label class="check"><input type="checkbox" id="showfps" />Показувати кадри за секунду</label>
-      <button class="go" id="done">Готово</button>
-      <button class="link" data-open="credits">Автори звуків і моделей</button>
+    <section id="garage" hidden>
+      <header><button class="back" data-back data-a="back"><svg viewBox="0 0 24 24"><path d="M15.5 4 7 12l8.5 8" /></svg></button><h2 data-t="garage"></h2><p id="money"><svg viewBox="0 0 24 24"><path d="M12 2.5 20.5 7.3v9.4L12 21.5 3.5 16.7V7.3z" /><circle cx="12" cy="12" r="3.6" /></svg><b></b></p></header>
+      <nav id="gtabs"></nav>
+      <div id="gbody"></div>
     </section>
-    <section id="credits" class="screen solid" hidden>
-      <h2>Автори</h2>
-      <p>Крики, дощ, вітер, грім та удари: Wildfire Games, гра 0 A.D., <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>, <a href="https://www.wildfiregames.com/">wildfiregames.com</a>. Записи змінено й перемішано; змінені версії доступні за тією ж ліцензією.</p>
-      <p>Окремі семпли атмосфери: freesound.org через Sonic Pi, CC0.</p>
-      <p>Основа тіл людей: MakeHuman / MPFB, CC0. Рендер: three.js, MIT. Шрифт Oswald, OFL.</p>
-      <button class="go" data-back>Назад</button>
+    <section id="story" hidden><img alt="" /><div><p></p><button class="go" id="snext" data-t="next"></button><button class="link" id="sskip" data-t="skip"></button></div></section>
+    <section id="paper" hidden><article><h2></h2><p></p></article><button class="go" id="pnext" data-t="resume"></button></section>
+    <section id="notes" class="sheet" hidden>
+      <header><button class="back" data-back data-a="back"><svg viewBox="0 0 24 24"><path d="M15.5 4 7 12l8.5 8" /></svg></button><h2 data-t="notes"></h2></header>
+      <div class="text" id="nlist"></div>
+    </section>
+    <section id="paused" class="screen" hidden><h2 data-t="pause"></h2><button class="go" id="resume" data-t="resume"></button><button class="plain" data-open="settings" data-t="settings"></button><button class="link" id="quit" data-t="quit"></button></section>
+    <section id="over" class="screen" hidden><h2 data-t="over"></h2><dl id="stats"></dl><button class="go" id="again" data-t="again"></button><button class="plain" id="shop2"><span data-t="garage"></span><span id="purse2"></span></button><div class="foot"><button class="link" id="home" data-t="home"></button><button class="link" data-open="settings" data-t="settings"></button></div></section>
+    <section id="settings" class="sheet" hidden>
+      <header><button class="back" data-back data-a="back"><svg viewBox="0 0 24 24"><path d="M15.5 4 7 12l8.5 8" /></svg></button><h2 data-t="settings"></h2></header>
+      <nav id="tabs"></nav>
+      <div id="rows"></div>
+    </section>
+    <section id="credits" class="sheet" hidden>
+      <header><button class="back" data-back data-a="back"><svg viewBox="0 0 24 24"><path d="M15.5 4 7 12l8.5 8" /></svg></button><h2 data-t="creditsT"></h2></header>
+      <div class="text"><p data-h="cr1"></p><p data-h="cr2"></p><p data-h="cr3"></p></div>
     </section>
     <script type="module" src="./main.ts"></script>
   </body>
