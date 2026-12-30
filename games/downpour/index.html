@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#080c13" />
+    <title>Злива</title>
+    <meta property="og:title" content="Злива" />
+    <meta property="og:description" content="Онлайн-шутер для двох. Нічний порт, дощ і зброя, яку треба знайти." />
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="hurt"></div>
+    <div id="hud" hidden>
+      <div id="zone"></div>
+      <div id="tags"></div>
+      <div id="stickL" class="stick"><i></i></div><div id="stickR" class="stick"><i></i></div>
+      <div id="restL" class="rest"><i></i><span data-t="move"></span></div><div id="restR" class="rest"><i></i><span data-t="aim"></span></div>
+      <header id="top"><ol id="score"></ol><time id="clock"></time><button id="pauseB" class="icon"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg></button></header>
+      <ul id="feed"></ul>
+      <p id="banner" role="status"></p>
+      <button id="trade" hidden><img alt="" /><span></span></button>
+      <div id="acts">
+        <button id="nade" class="act"><svg viewBox="0 0 24 24"><path d="M12 8.500a6 6 0 1 0 .01 0M10 8.500V5h4v3.500M14 5h3.500l1.500 4" /></svg><b></b></button>
+        <button id="dash" class="act"><svg viewBox="0 0 24 24"><path d="m5 6 6 6-6 6M13 6l6 6-6 6" /></svg><i></i></button>
+      </div>
+      <footer id="low">
+        <div id="life"><div id="ar"><i></i></div><div id="hp"><i></i><b></b></div></div>
+        <button id="gun"><img alt="" /><span><b id="mag"></b><small id="rest"></small></span><i></i></button>
+      </footer>
+      <div id="dead" hidden><p></p><b></b></div>
+      <div id="lost" hidden><b data-t="lost"></b><p data-t="lostHint"></p></div>
+    </div>
+    <output id="fps" hidden></output>
+
+    <main id="menu" class="page" hidden>
+      <h1>Злива</h1><p class="tag" data-t="tag"></p>
+      <button class="go" id="mFriend" data-t="friend"></button>
+      <button class="alt" id="mBots" data-t="bots"></button>
+      <div class="row"><button class="link" id="mCode" data-t="code"></button><button class="link" id="mSet" data-t="settings"></button></div>
+    </main>
+    <section id="room" class="page" hidden>
+      <h2 data-t="room"></h2><p class="code" id="code"></p><p class="sub" data-t="roomHint" id="roomHint"></p>
+      <p class="live" id="roomState" role="status"></p>
+      <div class="opt" id="oBots"></div>
+      <button class="go" id="rSend" data-t="send"></button><button class="alt" id="rCopy" data-t="copy"></button>
+      <div class="row"><button class="link back" data-t="back"></button></div>
+    </section>
+    <section id="enter" class="page" hidden>
+      <h2 data-t="enter"></h2><input id="codeIn" class="code" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="·····" />
+      <p class="live" id="joinState" role="status"></p>
+      <button class="go" id="eJoin" data-t="join" disabled></button><div class="row"><button class="link back" data-t="back"></button></div>
+    </section>
+    <section id="solo" class="page" hidden>
+      <h2 data-t="bots"></h2><div class="opt" id="sN"></div><div class="opt" id="sSkill"></div>
+      <button class="go" id="sGo" data-t="start"></button><div class="row"><button class="link back" data-t="back"></button></div>
+    </section>
+    <section id="settings" class="page" hidden>
+      <h2 data-t="settings"></h2>
+      <label class="line"><span data-t="name"></span><input id="iName" maxlength="14" autocomplete="off" /></label>
+      <div class="opt" id="oGfx"></div>
+      <label class="line"><span data-t="sound"></span><input type="range" id="iFx" min="0" max="1" step="0.05" /></label>
+      <label class="line"><span data-t="musicV"></span><input type="range" id="iMu" min="0" max="1" step="0.05" /></label>
+      <div class="opt" id="oAssist"></div><div class="opt" id="oHap"></div><div class="opt" id="oFps"></div><div class="opt" id="oLang"></div>
+      <div class="row"><button class="link back" data-t="back"></button></div>
+    </section>
+    <section id="pause" class="page" hidden><h2 data-t="pause"></h2><button class="go" id="pGo" data-t="resume"></button><button class="alt" id="pSet" data-t="settings"></button><div class="row"><button class="link" id="pQuit" data-t="quit"></button></div></section>
+    <section id="over" class="page" hidden><h2 id="ovT"></h2><ol id="table"></ol><p class="live" id="ovState" role="status"></p><button class="go" id="oAgain" data-t="again"></button><div class="row"><button class="link" id="oHome" data-t="home"></button></div></section>
+    <div id="load"><b>Злива</b><i><u></u></i><p></p></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
