@@ -201,7 +201,7 @@ void main(){ vec3 n=normalize(vN); vec2 q=vP.xz; vec3 no=texture(uTex,vec3(q*.02
 #endif
   c*=shine(vP,nn,0.);
   vec3 v=vP-uEye; float d=length(v); v/=d; vec3 r=vec3(v.x,abs(v.y),v.z); vec2 e=r.xz/max(r.y,.13)*3.1; e*=min(1.,26./max(length(e),.01));
-  vec3 m=texture(uEmit,(q+e+(no.gb-.5)*3.)/SPAN+.5,mix(2.4,.6,pud)).rgb; m*=m; float fr=.04+.96*pow(1.-abs(v.y),4.); vec3 glint=m*5.+uFog*.9;
+  vec3 m=texture(uEmit,(q+e+(no.gb-.5)*3.)/SPAN+.5,mix(2.4,.6,pud)).rgb; m*=m*smoothstep(.22,.62,min(texture(uLight,(q+e*.45)/SPAN+.5).a,texture(uLight,(q+e*.8)/SPAN+.5).a)); float fr=.04+.96*pow(1.-abs(v.y),4.); vec3 glint=m*3.4+uFog*.9;
 #ifdef MIRROR
   if(fr*damp>.03&&d<70.){ vec3 w=reflect(v,n); w.xz+=(no.gb-.5)*mix(.16,.05,pud); w.y=max(w.y,.015)+(ign(gl_FragCoord.yx+fract(uTime)*29.)-.5)*.05*(1.-pud); vec4 k=mirror(vP+vec3(0.,.03,0.),normalize(w)); glint=mix(glint,k.rgb*1.15,k.a*.92); }
 #endif

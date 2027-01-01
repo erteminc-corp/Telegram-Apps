@@ -873,9 +873,12 @@ export class Horde {
     }
   }
   /** Writes the ones in view. */
-  draw(f: THREE.Frustum, eye: THREE.Vector3, lod: number, far: number) {
+  draw(f: THREE.Frustum, eye: THREE.Vector3, lod: number, far: number, car: { x: number; y: number; z: number }) {
     const n = new Array<number>(10).fill(0),
-      sp = SPH;
+      sp = SPH,
+      vx = car.x - eye.x,
+      vz = car.z - eye.z,
+      vl = Math.hypot(vx, vz) || 1;
     for (const a of [...this.list, ...this.folk]) {
       const flat = a.st === "fly" || a.st === "down",
         pel = this.metas[a.body]!.joints[0]![1]! * a.scale;
@@ -883,6 +886,9 @@ export class Horde {
       sp.radius = 1.3 * a.scale;
       const d = sp.center.distanceTo(eye);
       if (d > far || !f.intersectsSphere(sp)) continue;
+      // whoever stands between the eye and the car is drawn thin, so that the road stays in sight
+      const w = ((a.x - eye.x) * vx + (a.z - eye.z) * vz) / vl,
+        between = w > 0 && w < vl - 1.6 && Math.abs((a.x - eye.x) * vz - (a.z - eye.z) * vx) / vl < 1.5;
       const mid = lod > 0 && d > lod && d < lod + BAND;
       for (const s of mid ? [0, 1] : [d > lod ? 1 : 0]) {
         const F =
@@ -890,7 +896,9 @@ export class Horde {
               ? Math.max(1, Math.floor(a.age * 16))
               : mid
                 ? Math.max(1, Math.min(15, Math.round(((d - lod) / BAND) * 16))) + (s ? 0 : 16)
-                : 0,
+                : between
+                  ? 5
+                  : 0,
           k = a.body + s * 5,
           i = n[k]!;
         if (i >= 128) continue;

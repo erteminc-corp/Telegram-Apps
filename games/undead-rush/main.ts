@@ -485,6 +485,7 @@ async function boot() {
       else if (e.code === "KeyT") dial();
       else if (e.code === "KeyH") horn();
       else if (e.code === "KeyC") camMode = (camMode + 1) % 3;
+      else if (e.code === "Escape" && !$("#big").hidden) atlas();
       else if (e.code === "Escape" || e.code === "KeyP") pause();
       return;
     }
@@ -604,7 +605,7 @@ async function boot() {
       if (hit(1)) back();
       if (hit(9)) {
         if (mode === "pause") resume();
-        else ui.press();
+        else ui.press(true);
       }
     }
     held0 = now;
@@ -802,7 +803,6 @@ async function boot() {
     news.reset();
     weather.set("clear", 1e9);
     $("#say").style.opacity = $("#hurt").style.opacity = "0";
-    shop();
   };
   const begin = () => {
     bank();
@@ -1639,7 +1639,8 @@ async function boot() {
   const eye = new THREE.Vector3(),
     at = new THREE.Vector3();
   let freeEye: THREE.Vector3[] | null = null;
-  let aside = 1.75;
+  let aside = 1.75,
+    lift = 0;
   const view = (dt: number) => {
     if (mode === "menu") {
       const a = time * 0.16 + 0.6,
@@ -1673,12 +1674,22 @@ async function boot() {
       const a = camYaw + look.x,
         D = (near ? 4.9 : camMode === 2 ? 11 : 6.9) + big * 0.9 + v * 0.045 + haul * 5.5,
         H = (near ? 1.5 : camMode === 2 ? 6 : 2.5) + big * 0.75 + look.y * 5 + haul * 1.7;
+      let over = 0;
       const px = car.pos.x,
         pz = car.pos.z,
         free = ray(px, pz, -Math.sin(a), -Math.cos(a), D + 0.5, 2.6) - 0.5;
       camD = free < camD ? Math.max(1.8, free) : damp(camD, Math.min(D, Math.max(1.8, free)), 5, dt);
       camY = damp(camY, car.pos.y, 11, dt);
       eye.set(px - Math.sin(a) * camD, Math.max(camY + H, top(px - Math.sin(a) * camD, pz - Math.cos(a) * camD) + 0.7), pz - Math.cos(a) * camD);
+      // a bus or a lorry behind the car: look over its roof, not from inside
+      for (const c of loose)
+        if (c.m > 2600 && Math.abs(c.x - eye.x) < 9 && Math.abs(c.z - eye.z) < 9) {
+          const dx = eye.x - c.x,
+            dz = eye.z - c.z;
+          if (Math.abs(dx * c.c - dz * c.s) < c.hw + 0.6 && Math.abs(dx * c.s + dz * c.c) < c.hd + 0.6) over = Math.max(over, c.y + 3.9 - eye.y);
+        }
+      lift = damp(lift, over, over > lift ? 14 : 4, dt);
+      eye.y += lift;
       at.set(px + Math.sin(a) * 4.2, camY + 0.85 + big * 0.5, pz + Math.cos(a) * 4.2);
       fov = damp(fov, 60 + clamp(v - 8, 0, 26) * 0.55, 4, dt);
       cam.fov = cam.aspect < 1 ? fov + 14 : fov;
@@ -2192,7 +2203,7 @@ async function boot() {
       }
     shade.count = sh;
     shade.instanceMatrix.needsUpdate = true;
-    horde.draw(frustum, eye, Q.lod, Q.far);
+    horde.draw(frustum, eye, Q.lod, Q.far, mode === "menu" ? eye : car.pos);
     lights.flush();
     if (mode === "drive" || mode === "over") hud(dt);
     gl.info.reset();
@@ -2200,7 +2211,7 @@ async function boot() {
     post.render(scene, cam, U.uTime.value);
   };
   // ---- pace: when frames come late the picture gets coarser, when there is room it gets sharper
-  const LEAST = 0.6;
+  const LEAST = 0.55;
   let halt = false, // tests drive the clock themselves
     gone2 = false,
     last = performance.now(),
@@ -2297,7 +2308,7 @@ async function boot() {
   sound.cheap = weak;
   sound.mix = MIX;
   hush();
-  sound.skip.add("music").add("panic").add("chase");
+  for (const k of ["music", "panic", "chase", "heli", "saw"]) sound.skip.add(k);
   sound.preload();
   if (TEST)
     Object.assign(window, {

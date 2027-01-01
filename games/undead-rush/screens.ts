@@ -42,9 +42,10 @@ export class Screens {
     document.body.classList.toggle("side", !!p);
     for (const k of ["garage", "settings"] as const) show($(`#${k}`), p === k);
     for (const b of document.querySelectorAll<HTMLElement>("[data-open]")) b.setAttribute("aria-expanded", String(p === b.dataset.open));
+    // the garage draws its buttons again here, so the focus comes after
+    this.onPanel();
     if (p) ($(`#${p}`).querySelector("button:not(:disabled):not([data-close])") as HTMLElement | null)?.focus({ preventScroll: true });
     else if (was && this.at) ($(`#${this.at} [data-open="${was}"]`) ?? $(`#${this.at} .main`))?.focus({ preventScroll: true });
-    this.onPanel();
   }
   result(r: Result) {
     const T = this.T,
@@ -121,11 +122,14 @@ export class Screens {
       best.focus();
       return true;
     }
-    return false;
+    // past the last one: round to the other end
+    const end = dy && !best ? all.filter((e) => e !== now).sort((a, b) => (c(a)[1] - c(b)[1]) * dy)[0] : null;
+    end?.focus();
+    return !!end;
   }
-  press() {
+  press(main = false) {
     const e = document.activeElement as HTMLElement | null;
-    if (e && this.list().includes(e)) e.click();
+    if (!main && e && this.list().includes(e)) e.click();
     else $(`#${this.at} .main`)?.click();
   }
 }

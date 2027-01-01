@@ -17,12 +17,14 @@ export const soft = /swiftshader|llvmpipe|basic render/i.test(probe);
 export const phone = matchMedia("(pointer: coarse)").matches;
 /** little memory: half-size pictures */
 export const tight = mem <= 4;
-const strong = /nvidia|geforce|rtx|radeon rx|apple m\d/i.test(probe) && !phone;
-export const weak = soft || tight || cores <= 4 || /mali-[gt]?[4567]\d\b|adreno \(tm\) [3456]\d\d/i.test(probe);
+const strong = /nvidia|geforce|rtx|radeon rx|apple m\d/i.test(probe) && !phone,
+  // measured on an RTX 5070 Ti at 1080p: ultra takes 1.0 ms of the card, low 0.4 ms; these cards are at most eight times slower
+  mighty = /rtx (a?\d{4})|radeon rx [6-9]\d{3}|apple m\d (pro|max|ultra)/i.test(probe) && !phone;
+export const weak = soft || tight || cores <= 4 || /intel.*\bu?hd graphics/i.test(probe) || /mali-[gt]?[4567]\d\b|adreno \(tm\) [3456]\d\d/i.test(probe);
 
 export const LEVELS = ["low", "mid", "high", "ultra"] as const;
 export type Level = (typeof LEVELS)[number];
-export const firstLevel: Level = strong ? "high" : weak ? "low" : "mid";
+export const firstLevel: Level = mighty ? "ultra" : strong ? "high" : weak ? "low" : "mid";
 
 export interface Preset {
   /** how many dead at once, how far the town is drawn, from where the dead are drawn plainly */
