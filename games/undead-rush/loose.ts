@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { clamp } from "../first-night/util";
 import type { Kind, Put } from "./city";
 import type { Car } from "./drive";
-import { base, push, top } from "./map";
+import { type Rect, base, push, top } from "./map";
 import { things } from "./mats";
 import { L, Shape, type V3 } from "./shape";
 
@@ -52,7 +52,15 @@ export class LooseThings {
   kick(t: Thing, vx: number, vy: number, vz: number, spin: number) { if (t.fly) return; const r = Math.random; t.fly = true; t.t = 0; t.v.set(vx, vy, vz); t.w.set(vz, 0, -vx).normalize().multiplyScalar(spin).add(T.set((r() - 0.5) * spin, (r() - 0.5) * spin, (r() - 0.5) * spin)); this.moving.push(t); }
   blast(x: number, z: number, R: number) { const c = Math.ceil(R / CELL); for (let j = -c; j <= c; j++) for (let i = -c; i <= c; i++) for (const t of this.cells.get(key(x + i * CELL, z + j * CELL)) ?? []) { const d = Math.hypot(t.x - x, t.z - z); if (t.fly || d > R || d < 0.01) continue; const k = (1.3 - d / R) * 9; this.kick(t, ((t.x - x) / d) * k, k * 0.7, ((t.z - z) / d) * k, 7); this.onHit(t, 9); } }
   update(dt: number, car: Car) {
-    const C = car.rect, sp = car.v.length(); if (sp > 0.8 && car.pos.y - car.cy < base(car.pos.x, car.pos.z) + 1.2) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (const t of this.cells.get(key(car.pos.x + i * CELL, car.pos.z + j * CELL)) ?? []) { if (t.fly) continue; const dx = t.x - C.x, dz = t.z - C.z, u = dx * C.c - dz * C.s, v = dx * C.s + dz * C.c, [r, , m] = INFO[t.kind]; if (Math.abs(u) > C.hw + r || Math.abs(v) > C.hd + r) continue; const k = 0.75 + Math.random() * 0.45, e = Math.sign(u || 1) * sp * 0.16, soft = t.kind === "lamp" ? 0.35 : 1; this.kick(t, (car.v.x * k + C.c * e) * soft, t.kind === "lamp" ? 0.6 : 1.4 + sp * 0.16, (car.v.z * k - C.s * e) * soft, t.kind === "lamp" ? 1.9 : 2 + sp * 0.35); car.v.multiplyScalar(1 - (m * 0.9) / (car.S.mass + m)); this.onHit(t, sp); }
+    if (car.pos.y - car.cy < base(car.pos.x, car.pos.z) + 1.2) car.v.multiplyScalar(this.ram(car.rect, car.v.x, car.v.z, car.S.mass));
+    this.fly(dt);
+  }
+  /** A car of any kind ploughs through. Returns what is left of its speed. */
+  ram(C: Rect, cx: number, cz: number, mass: number): number {
+    const sp = Math.hypot(cx, cz); let left = 1; if (sp > 0.8) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (const t of this.cells.get(key(C.x + i * CELL, C.z + j * CELL)) ?? []) { if (t.fly) continue; const dx = t.x - C.x, dz = t.z - C.z, u = dx * C.c - dz * C.s, v = dx * C.s + dz * C.c, [r, , m] = INFO[t.kind]; if (Math.abs(u) > C.hw + r || Math.abs(v) > C.hd + r) continue; const k = 0.75 + Math.random() * 0.45, e = Math.sign(u || 1) * sp * 0.16, soft = t.kind === "lamp" ? 0.35 : 1; this.kick(t, (cx * k + C.c * e) * soft, t.kind === "lamp" ? 0.6 : 1.4 + sp * 0.16, (cz * k - C.s * e) * soft, t.kind === "lamp" ? 1.9 : 2 + sp * 0.35); left *= 1 - (m * 0.9) / (mass + m); this.onHit(t, sp); }
+    return left;
+  }
+  private fly(dt: number) {
     this.moving = this.moving.filter((t) => { const [, h] = INFO[t.kind]; t.t += dt; t.v.y -= 13 * dt; t.x += t.v.x * dt; t.y += t.v.y * dt; t.z += t.v.z * dt; const a = t.w.length(); if (a > 0.001) { D.setFromAxisAngle(T.copy(t.w).divideScalar(a), a * dt); t.q.premultiply(D); } const p = { x: t.x, z: t.z }; if (t.kind !== "lamp" && push(p, 0.15)) { t.x = p.x; t.z = p.z; t.v.x *= -0.2; t.v.z *= -0.2; } T.set(0, 1, 0).applyQuaternion(t.q); const up = T.y, g = top(t.x, t.z) + (up > 0.9 ? 0 : up < -0.5 ? h * 2 * t.s : Math.min(0.22, h * 0.45)) * (t.kind === "plank" ? 0.1 : 1); let rest = false; if (t.y < g) { t.y = g; if (t.v.y < -2) { t.v.y *= -0.32; t.w.multiplyScalar(0.55); } else { t.v.y = 0; if (up > 0.15 && up < 0.92 && t.t < 4) { const l = Math.hypot(T.x, T.z) || 1; t.w.set((T.z / l) * 3.2, t.w.y * 0.9, (-T.x / l) * 3.2); } else t.w.multiplyScalar(Math.exp(-9 * dt)); } const f = Math.exp(-3.2 * dt); t.v.x *= f; t.v.z *= f; rest = t.t > 0.7 && Math.hypot(t.v.x, t.v.z) < 0.25 && t.w.length() < 0.3; } this.write(t); return !(rest || t.t > 7); });
     for (const s of this.sets.values()) if (s.dirty) { s.dirty = false; for (const k of ["iPos", "iRot", "iTint"]) (s.mesh.geometry.attributes[k] as THREE.InstancedBufferAttribute).needsUpdate = true; }
   }

@@ -55,6 +55,9 @@ function spline(pts: P[], loop = false): P[] {
 }
 for (const r of ROADS) r.line = spline(r.pts, r.loop);
 export const river = spline(RIVER);
+/** The city wall: one closed line behind the outer side of the ring road. Nothing that drives gets past it. */
+export const RING: P[] = (() => { const l = ROADS[0]!.line!.slice(0, -1), n = l.length, o = ROADS[0]!.w + WALK + 9; return l.map((p, i): P => { const a = l[(i + n - 1) % n]!, b = l[(i + 1) % n]!, d = Math.hypot(b[0] - a[0], b[1] - a[1]); let nx = (b[1] - a[1]) / d, nz = -(b[0] - a[0]) / d; if (nx * p[0] + nz * p[1] < 0) { nx = -nx; nz = -nz; } return [p[0] + nx * o, p[1] + nz * o]; }); })();
+export function inside(x: number, z: number): boolean { let c = false; for (let i = 0, j = RING.length - 1; i < RING.length; j = i++) { const a = RING[i]!, b = RING[j]!; if (a[1] > z !== b[1] > z && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
 function toLine(x: number, z: number, l: P[]): number { let b = 1e9; for (let i = 1; i < l.length; i++) { const p = l[i - 1]!, q = l[i]!, ex = q[0] - p[0], ez = q[1] - p[1], t = clamp(((x - p[0]) * ex + (z - p[1]) * ez) / (ex * ex + ez * ez || 1), 0, 1), dx = x - p[0] - ex * t, dz = z - p[1] - ez * t, d = dx * dx + dz * dz; if (d < b) b = d; } return Math.sqrt(b); }
 
 // ---- fields sampled once a metre
@@ -108,6 +111,8 @@ export function push(p: { x: number; z: number }, r: number): boolean {
 /** Two turned boxes: how to move a out of b, or null. */
 export interface Rect { x: number; z: number; hw: number; hd: number; c: number; s: number }
 export const mtv = { x: 0, z: 0, d: 0 };
+/** Footprints of the jumps, with room to spare on each side. */
+export const rampRects = (side = 0, ends = 0): Rect[] => RAMPS.map((r) => ({ x: r.x, z: r.z, hw: r.w + side, hd: r.l / 2 + ends, c: Math.cos(r.yaw), s: Math.sin(r.yaw) }));
 export function overlap(a: Rect, b: Rect): boolean {
   const dx = a.x - b.x, dz = a.z - b.z, cc = Math.abs(a.c * b.c + a.s * b.s), ss = Math.abs(a.s * b.c - a.c * b.s); let d = 1e9;
   const axis = (x: number, z: number, r: number): boolean => { const p = dx * x + dz * z, o = r - Math.abs(p); if (o <= 0) return false; if (o < d) { d = o; const k = p < 0 ? -1 : 1; mtv.x = x * k; mtv.z = z * k; mtv.d = o; } return true; };

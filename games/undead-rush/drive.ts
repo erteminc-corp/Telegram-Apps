@@ -3,10 +3,10 @@
 import * as THREE from "three";
 import { angDiff, clamp, damp, lerp } from "../first-night/util";
 import { SPECS, TRACK, type CarId, type Ride, type Spec } from "./cars";
-import { around, base, mtv, overlap, ramp, top, type Box, type Rect } from "./map";
+import { around, base, inside, rampRects, mtv, overlap, ramp, top, type Box, type Rect } from "./map";
 
 export interface Keys { steer: number; gas: number; brake: number; hand: boolean }
-export interface Loose extends Rect { yaw: number; y: number; vx: number; vz: number; w: number; id: Ride; tint: THREE.Color; rust: number; awake: boolean; pitch: number; roll: number; burn: boolean; m: number }
+export interface Loose extends Rect { yaw: number; y: number; vx: number; vz: number; w: number; id: Ride; tint: THREE.Color; rust: number; awake: boolean; pitch: number; roll: number; burn: boolean; m: number; /** seconds left to roll freely: on the rope, or just let go */ roam?: number; /** somebody is at the wheel */ led?: boolean }
 const G = 9.81, V = THREE.Vector3, t1 = new V(), t2 = new V(), t3 = new V(), F = new V(), N = new V(), Qd = new THREE.Quaternion();
 const slope = (x: number, z: number, o: THREE.Vector3) => { const r = ramp(x, z) > base(x, z) + 0.16, e = 0.5, f = r ? top : base; return o.set(clamp(f(x - e, z) - f(x + e, z), -0.6, 0.6), 1, clamp(f(x, z - e) - f(x, z + e), -0.6, 0.6)).normalize(); };
 export class Car {
@@ -49,24 +49,34 @@ export class Car {
     const rx = px - this.pos.x, rz = pz - this.pos.z, ax = this.v.x + this.w.y * rz - vx, az = this.v.z - this.w.y * rx - vz, vn = ax * nx + az * nz; if (vn >= 0) return 0; const rn = rz * nx - rx * nz, im = 1 / this.S.mass + (rn * rn) / this.ine.y / 1.6 + other, j = (-1.18 * vn) / im, tx = -nz, tz = nx, vt = ax * tx + az * tz, jt = clamp(-vt / im, -0.16 * j, 0.16 * j), ix = nx * j + tx * jt, iz = nz * j + tz * jt; this.v.x += ix / this.S.mass; this.v.z += iz / this.S.mass; this.w.y += (rz * ix - rx * iz) / this.ine.y / 1.6; F.set(ix, 0, iz); return -vn;
   }
   get kick() { return F; }
+  private safe = { x: 0, z: 0 };
+  /** Impulse from the rope. */
+  pull(ix: number, iz: number, px: number, pz: number) { this.v.x += ix / this.S.mass; this.v.z += iz / this.S.mass; this.w.y += (((pz - this.pos.z) * ix - (px - this.pos.x) * iz) / this.ine.y) * 0.35; }
   /** The corner that went in deepest. */
   corner(r: Rect, nx: number, nz: number): [number, number] { let x = 0, z = 0, w = 0, best = 1e9; const P: [number, number, number][] = []; for (const a of [-1, 1]) for (const b of [-1, 1]) { const X = r.x + a * r.hw * r.c + b * r.hd * r.s, Z = r.z - a * r.hw * r.s + b * r.hd * r.c, d = X * nx + Z * nz; best = Math.min(best, d); P.push([X, Z, d]); } for (const [X, Z, d] of P) { const k = Math.max(0, 0.25 - (d - best)); x += X * k; z += Z * k; w += k; } return [x / w, z / w]; }
   private walls() {
     for (let n = 0; n < 2; n++) for (const b of [...around(this.pos.x, this.pos.z, 2.8)]) {
-      if (this.pos.y - this.cy > base(b.x, b.z) + b.h - 0.15 || !overlap(this.rect, b)) continue; const nx = mtv.x, nz = mtv.z, d = mtv.d, [px, pz] = this.corner(this.rect, nx, nz), vn = -(this.v.x * nx + this.v.z * nz); if (this.breakable(b, vn)) continue;
+      if ((b.tag !== 9 && this.pos.y - this.cy > base(b.x, b.z) + b.h - 0.15) || !overlap(this.rect, b)) continue; const nx = mtv.x, nz = mtv.z, d = mtv.d, [px, pz] = this.corner(this.rect, nx, nz), vn = -(this.v.x * nx + this.v.z * nz); if (this.breakable(b, vn)) continue;
       this.pos.x += nx * d; this.pos.z += nz * d; const hit = this.bump(nx, nz, px, pz); this.frame(); if (hit > 1.2) this.onHit(hit, px, pz, b);
     }
-    const R = 219, l = Math.max(Math.abs(this.pos.x), Math.abs(this.pos.z)); if (l > R) { this.pos.x = clamp(this.pos.x, -R, R); this.pos.z = clamp(this.pos.z, -R, R); this.v.multiplyScalar(0.5); }
+    if (inside(this.pos.x, this.pos.z)) { this.safe.x = this.pos.x; this.safe.z = this.pos.z; } else { this.pos.x = this.safe.x; this.pos.z = this.safe.z; this.v.x *= -0.3; this.v.z *= -0.3; this.frame(); }
   }
 }
+const shoveAt = (c: Loose, ix: number, iz: number, px: number, pz: number) => { const I = (c.m * (c.hw ** 2 + c.hd ** 2)) / 3, rx = px - c.x, rz = pz - c.z; c.vx += ix / c.m; c.vz += iz / c.m; c.w = clamp(c.w + (rz * ix - rx * iz) / I, -5, 5); c.awake = true; };
+/** A rope from the tail of the car to one end of another. Gives both ends; says false when it snaps. */
+export function rope(c: Loose, end: number, car: Car, len: number, o: { ax: number; az: number; bx: number; bz: number }): boolean {
+  const k = car.S.len + 0.1; o.ax = car.pos.x - Math.sin(car.yaw) * k; o.az = car.pos.z - Math.cos(car.yaw) * k; o.bx = c.x + c.s * c.hd * end; o.bz = c.z + c.c * c.hd * end; const dx = o.ax - o.bx, dz = o.az - o.bz, d = Math.hypot(dx, dz); c.roam = 1.6; c.awake = true; if (d > len + 9) return false; if (d <= len) return true;
+  const nx = dx / d, nz = dz / d, arx = o.ax - car.pos.x, arz = o.az - car.pos.z, brx = o.bx - c.x, brz = o.bz - c.z, v = (car.v.x + car.w.y * arz - c.vx - c.w * brz) * nx + (car.v.z - car.w.y * arx - c.vz + c.w * brx) * nz, rn = brz * nx - brx * nz, I = (c.m * (c.hw ** 2 + c.hd ** 2)) / 3, j = Math.max(0, v + (d - len) * 7) / (1 / c.m + (rn * rn) / I + 0.5 / car.S.mass); if (j > 0) { shoveAt(c, nx * j, nz * j, o.bx, o.bz); car.pull(-nx * j * 0.5, -nz * j * 0.5, o.ax, o.az); } return true;
+}
+const JUMPS = rampRects();
 /** Cars left in the street: they slide and turn when somebody hits them, and sleep the rest of the time. */
 export function shove(list: Loose[], car: Car, dt: number, onHit: (v: number, x: number, z: number, c: Loose) => void) {
-  const push = (c: Loose, ix: number, iz: number, px: number, pz: number) => { const I = (c.m * (c.hw ** 2 + c.hd ** 2)) / 3, rx = px - c.x, rz = pz - c.z; c.vx += ix / c.m; c.vz += iz / c.m; c.w = clamp(c.w + (rz * ix - rx * iz) / I, -5, 5); c.awake = true; };
+  const push = shoveAt;
   for (const c of list) {
     const dx = c.x - car.pos.x, dz = c.z - car.pos.z; if (dx * dx + dz * dz < (c.hd + 3.6) ** 2 && car.pos.y - car.cy < c.y + SPECS[c.id].roof * 0.75 && overlap(car.rect, c)) { const nx = mtv.x, nz = mtv.z, d = mtv.d, [px, pz] = car.corner(car.rect, nx, nz), k = c.m / (c.m + car.S.mass); car.pos.x += nx * d * k; car.pos.z += nz * d * k; c.x -= nx * d * (1 - k); c.z -= nz * d * (1 - k); const rx = px - c.x, rz = pz - c.z, h = car.bump(nx, nz, px, pz, c.vx + c.w * rz, c.vz - c.w * rx, 1 / c.m); if (h > 0) { push(c, -car.kick.x, -car.kick.z, px, pz); if (h > 1.2) onHit(h, px, pz, c); } }
-    if (!c.awake) continue; c.x += c.vx * dt; c.z += c.vz * dt; c.yaw += c.w * dt; c.c = Math.cos(c.yaw); c.s = Math.sin(c.yaw); let vf = c.vx * c.s + c.vz * c.c, vs = c.vx * c.c - c.vz * c.s; const fr = (v: number, a: number) => (Math.abs(v) < a * dt ? 0 : v - Math.sign(v) * a * dt); vf = fr(vf, 4.2); vs = fr(vs, 8); c.w = fr(c.w, 3.4) * Math.exp(-1.2 * dt); c.vx = c.s * vf + c.c * vs; c.vz = c.c * vf - c.s * vs;
-    for (const b of around(c.x, c.z, c.hd + 0.5)) { if (b.h < 0.9 || !overlap(c, b)) continue; c.x += mtv.x * mtv.d; c.z += mtv.z * mtv.d; const vn = c.vx * mtv.x + c.vz * mtv.z; if (vn < 0) { c.vx -= vn * 1.2 * mtv.x; c.vz -= vn * 1.2 * mtv.z; c.w *= 0.6; } }
-    for (const o of list) if (o !== c && Math.abs(o.x - c.x) < c.hd + o.hd && Math.abs(o.z - c.z) < c.hd + o.hd && overlap(c, o)) { const nx = mtv.x, nz = mtv.z, d = mtv.d / 2; c.x += nx * d; c.z += nz * d; o.x -= nx * d; o.z -= nz * d; const vn = (c.vx - o.vx) * nx + (c.vz - o.vz) * nz; if (vn < 0) { const j = (-vn * 1.1) / (1 / c.m + 1 / o.m), px = (c.x + o.x) / 2, pz = (c.z + o.z) / 2; push(c, nx * j, nz * j, px, pz); push(o, -nx * j, -nz * j, px, pz); } }
+    if (!c.awake) continue; c.x += c.vx * dt; c.z += c.vz * dt; c.yaw += c.w * dt; c.c = Math.cos(c.yaw); c.s = Math.sin(c.yaw); let vf = c.vx * c.s + c.vz * c.c, vs = c.vx * c.c - c.vz * c.s; const fr = (v: number, a: number) => (Math.abs(v) < a * dt ? 0 : v - Math.sign(v) * a * dt); const on = (c.roam = Math.max(0, (c.roam ?? 0) - dt)) > 0; vf = fr(vf, on ? 0.9 : 4.2); vs = fr(vs, on ? 3.4 : 8); c.w = fr(c.w, on ? 1 : 3.4) * Math.exp(-1.2 * dt); c.vx = c.s * vf + c.c * vs; c.vz = c.c * vf - c.s * vs;
+    for (const b of [...around(c.x, c.z, c.hd + 0.5), ...JUMPS]) { if ("h" in b && (b as Box).h < 0.9 || !overlap(c, b)) continue; c.x += mtv.x * mtv.d; c.z += mtv.z * mtv.d; const vn = c.vx * mtv.x + c.vz * mtv.z; if (vn < 0) { c.vx -= vn * 1.2 * mtv.x; c.vz -= vn * 1.2 * mtv.z; c.w *= 0.6; } }
+    for (const o of list) if (o !== c && Math.abs(o.x - c.x) < c.hd + o.hd && Math.abs(o.z - c.z) < c.hd + o.hd && overlap(c, o)) { const nx = mtv.x, nz = mtv.z, k = c.led ? 0.05 : o.led ? 0.95 : 0.5, d = mtv.d; c.x += nx * d * k; c.z += nz * d * k; o.x -= nx * d * (1 - k); o.z -= nz * d * (1 - k); const vn = (c.vx - o.vx) * nx + (c.vz - o.vz) * nz; if (vn < 0) { const j = (-vn * 1.1) / (c.led ? 1 / o.m : o.led ? 1 / c.m : 1 / c.m + 1 / o.m), px = (c.x + o.x) / 2, pz = (c.z + o.z) / 2; if (!c.led) push(c, nx * j, nz * j, px, pz); if (!o.led) push(o, -nx * j, -nz * j, px, pz); } }
     settle(c); if (Math.abs(c.vx) + Math.abs(c.vz) + Math.abs(c.w) < 0.02) c.awake = false;
   }
 }

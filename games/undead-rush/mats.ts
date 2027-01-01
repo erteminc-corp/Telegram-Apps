@@ -5,12 +5,12 @@ import { HALF } from "./map";
 
 export const U = {
   uLight: { value: null as THREE.Texture | null }, uEmit: { value: null as THREE.Texture | null }, uTex: { value: null as THREE.DataArrayTexture | null }, uTime: { value: 0 }, uEye: { value: new THREE.Vector3() },
-  uLamp: { value: new THREE.Vector3() }, uDir: { value: new THREE.Vector3(0, 0, 1) }, uOn: { value: 1 }, uFlash: { value: new THREE.Vector4(0, 0, 0, 0) }, uFlashC: { value: new THREE.Color(1, 0.7, 0.3) }, uBrake: { value: new THREE.Vector4() },
+  uLamp: { value: new THREE.Vector3() }, uDir: { value: new THREE.Vector3(0, 0, 1) }, uOn: { value: 1 }, uFlash: { value: new THREE.Vector4(0, 0, 0, 0) }, uFlashC: { value: new THREE.Color(1, 0.7, 0.3) }, uFire: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uBrake: { value: new THREE.Vector4() },
   uFog: { value: new THREE.Color(0.030, 0.036, 0.047) }, uFar: { value: 150 }, uGain: { value: 1 }, uMist: { value: 1 }, uWet: { value: 0 }, uGloom: { value: 0 }, uRain: { value: 0 }, uBolt: { value: 0 },
 };
 export const LIGHT = /* glsl */ `
 precision highp float; precision highp sampler2DArray;
-uniform sampler2D uLight,uEmit; uniform sampler2DArray uTex; uniform vec3 uEye,uLamp,uDir,uFog,uFlashC; uniform vec4 uFlash,uBrake; uniform float uTime,uOn,uFar,uGain,uMist,uWet,uGloom,uRain,uBolt;
+uniform sampler2D uLight,uEmit; uniform sampler2DArray uTex; uniform vec3 uEye,uLamp,uDir,uFog,uFlashC; uniform vec4 uFlash,uBrake,uFire[4]; uniform float uTime,uOn,uFar,uGain,uMist,uWet,uGloom,uRain,uBolt;
 #ifndef NOBRAKE
 #define NOBRAKE 1.
 #endif
@@ -25,6 +25,7 @@ vec3 shine(vec3 p,vec3 n,float g){
   vec3 d=p-uLamp; float r=length(d); d/=max(r,.1); float c=dot(d,uDir), cone=smoothstep(.80,.972,c)*.55+smoothstep(.93,.995,c);
   l+=vec3(1.,.86,.62)*cone*uOn*3.1/(1.+r*r*.0105)*smoothstep(62.,20.,r)*(.42+.58*clamp(-dot(n,d)*1.5,0.,1.));
   vec3 f=uFlash.xyz-p; float q=dot(f,f); l+=uFlashC*uFlash.w/(1.+q*.16)*(.35+.65*clamp(dot(n,f)/sqrt(q+.01),0.,1.));
+  for(int i=0;i<4;i++){ vec3 h=uFire[i].xyz-p; float z=dot(h,h); l+=vec3(1.7,.66,.18)*uFire[i].w/(1.+z*.055)*smoothstep(330.,60.,z)*(.4+.6*clamp(dot(n,h)/sqrt(z+.01),0.,1.)); }
   vec3 b=uBrake.xyz-p; l+=vec3(1.,.06,.03)*uBrake.w*NOBRAKE/(1.+dot(b,b)*.35); return l; }
 vec3 tone(vec3 c){ c*=1.25*uGain; c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14); float y=dot(c,vec3(.3,.6,.1)); c=mix(vec3(y),c,1.1); c=mix(c*vec3(.93,1.,1.05),c,smoothstep(0.,.35,y)); return pow(clamp(c,0.,1.),vec3(1./2.2)); }
 vec3 finishSky(vec3 c){ return tone(c); }
