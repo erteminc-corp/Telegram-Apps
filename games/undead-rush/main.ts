@@ -26,6 +26,8 @@ import { Post } from "./post";
 import { LEVELS, PRESET, firstLevel, phone, soft, tight, weak, type Level } from "./quality";
 import { Halos } from "./halo";
 import { HeadShade } from "./shade";
+import { SKINS, inkOf } from "./skins";
+import { Wardrobe } from "./wardrobe";
 import { Screens, type Result } from "./screens";
 import { keep, load } from "./store";
 import { portal } from "./portal";
@@ -206,6 +208,7 @@ async function boot() {
   });
   headShade.add(scene); // everything that stands so far; the player's own car comes later and throws none
 
+  let parts = Number(load("ur_parts")) || 0;
   // ---- the player's car
   const car = new Car(),
     mat = carMat(),
@@ -232,6 +235,28 @@ async function boot() {
       }
       return g;
     };
+  const wardrobe = new Wardrobe($("#dress"), {
+    T,
+    lang: () => lang,
+    car: () => ({ id: car.id, paint: car.S.paint }),
+    parts: () => parts,
+    pay: (n) => {
+      parts -= n;
+      keep("ur_parts", String(parts));
+      sound.play("won", { gain: 0.6 });
+      shop();
+    },
+    onLook: () => dress(),
+  });
+  /** Paints the car in what the player chose for it. */
+  const dress = () => {
+    const { paint, skin } = wardrobe.worn,
+      u = mat.uniforms,
+      c = (u.uPaint!.value as THREE.Color).set(paint);
+    u.uInk!.value.setRGB(...inkOf(c.r, c.g, c.b));
+    u.uSkin!.value = skin;
+    u.uRust!.value = car.S.rust * SKINS[skin]!.rust;
+  };
   const choose = (id: CarId) => {
     const S = SPECS[id];
     car.use(id);
@@ -242,9 +267,11 @@ async function boot() {
     const ph = PIVOT[id];
     mount.geometry = geoOf(`${id}m`, () => mountGeometry(ph));
     head.position.y = ph;
-    mat.uniforms.uPaint!.value.set(S.paint);
     mat.uniforms.uPaint2!.value.set(S.paint2);
-    mat.uniforms.uRust!.value = S.rust;
+    mat.uniforms.uBody!.value.set(S.len, S.w, S.belt, S.roof);
+    mat.uniforms.uGlass!.value.set(S.sill, S.glass[0], S.glass[1], S.glass[3]);
+    wardrobe.settle();
+    dress();
     keep("ur_car", id);
     $("#car").textContent = S.name;
     specs();
@@ -261,7 +288,6 @@ async function boot() {
       `<dt>${T("speed")}</dt>${pct((S.top - 20) / 20, (S.top * lv.engine * 0.035) / 20)}<dt>${T("grip")}</dt>${pct((S.grip - 0.9) / 0.5, (S.grip * lv.tyre * 0.045) / 0.5)}<dt>${T("armour")}</dt>${pct(S.hp / 300, (S.hp * lv.plate * 0.16) / 300)}`;
   };
   // ---- weapons: 0 is not bought yet, 1 and up is the level
-  let parts = Number(load("ur_parts")) || 0;
   const have: Record<Arm, number> = { mini: 1, scatter: 0, flame: 0, tesla: 0, rocket: 0 };
   try {
     const o = JSON.parse(load("ur_arms") ?? "{}") as Partial<typeof have>,
@@ -736,14 +762,25 @@ async function boot() {
   }
   const price = (k: (typeof UP)[number]) => STEP[lv[k] + 1]!,
     full = () => car.S.hp * (1 + lv.plate * 0.16);
+  let tab = "shop";
+  for (const b of document.querySelectorAll<HTMLElement>("#tabs button"))
+    b.onclick = () => {
+      tab = b.dataset.tab!;
+      $("#garage").scrollTop = 0;
+      shop();
+    };
   const shop = () => {
+    $("#money b").textContent = parts.toLocaleString(lang);
+    for (const b of document.querySelectorAll<HTMLElement>("#tabs button")) b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
+    $("#works").hidden = tab !== "shop";
+    $("#dress").hidden = tab !== "dress";
+    if (ui.panel !== "garage" || tab !== "dress") wardrobe.settle();
+    wardrobe.draw();
     arsenal();
-    $("#shop").innerHTML =
-      `<h2>${T("cash")}: <b>${parts}</b></h2>` +
-      UP.map(
-        (k) =>
-          `<button data-u="${k}" ${lv[k] > 4 || price(k) > parts ? "disabled" : ""}><span>${T(k)}</span><span>${lv[k] > 4 ? T("max") : price(k)}</span><i>${[0, 1, 2, 3, 4].map((i) => `<u class="${i < lv[k] ? "on" : ""}"></u>`).join("")}</i></button>`,
-      ).join("");
+    $("#shop").innerHTML = UP.map(
+      (k) =>
+        `<button data-u="${k}" ${lv[k] > 4 || price(k) > parts ? "disabled" : ""}><span>${T(k)}</span><span>${lv[k] > 4 ? T("max") : price(k)}</span><i>${[0, 1, 2, 3, 4].map((i) => `<u class="${i < lv[k] ? "on" : ""}"></u>`).join("")}</i></button>`,
+    ).join("");
     for (const b of document.querySelectorAll<HTMLButtonElement>("#shop button"))
       b.onclick = () => {
         const k = b.dataset.u as (typeof UP)[number],
@@ -1648,21 +1685,27 @@ async function boot() {
     at = new THREE.Vector3();
   let freeEye: THREE.Vector3[] | null = null;
   let aside = 1.75,
-    lift = 0;
+    lift = 0,
+    reach = 6.1;
   const view = (dt: number) => {
     if (mode === "menu") {
       const a = time * 0.16 + 0.6,
         tall = car.S.roof > 2 ? 1 : 0;
       time += dt;
-      const r = 6.1 + tall * 0.9;
+      // the car stands in the middle of what the title and an open panel leave free, whole
+      const wide = cam.aspect > 1.2,
+        open = ui.panel && wide,
+        from = innerWidth > 920 ? $("#pick").getBoundingClientRect().right : 0,
+        to = wide ? innerWidth - $("#garage").offsetWidth - $("#settings").offsetWidth : innerWidth,
+        tan = 2 * Math.tan((26 * Math.PI) / 180);
+      reach = damp(reach, Math.max(6.1 + tall * 0.9, ui.panel ? ((car.S.len * 2 + 0.7) * innerHeight) / (Math.max(200, to - from) * tan) : 0), 5, dt);
+      const r = reach;
       eye.set(car.pos.x + Math.sin(a) * r, car.pos.y + 1.0 + tall * 0.4, car.pos.z + Math.cos(a) * r);
       at.set(car.pos.x, car.pos.y + 0.35 + tall * 0.25, car.pos.z);
-      aside = damp(aside, ui.panel ? 0.1 : 1.75, 5, dt);
-      const wide = cam.aspect > 1.2 ? aside : 0;
-      at.x -= Math.cos(a) * wide * -1;
-      at.z -= Math.sin(a) * wide;
-      at.x = car.pos.x - Math.cos(a) * wide;
-      at.z = car.pos.z + Math.sin(a) * wide;
+      aside = damp(aside, open ? (((from + to - innerWidth) / 2) * r * tan) / innerHeight : wide ? 1.75 : 0, 5, dt);
+      if (ui.panel && !wide) at.y -= r * tan * 0.27;
+      at.x = car.pos.x - Math.cos(a) * aside;
+      at.z = car.pos.z + Math.sin(a) * aside;
       cam.fov = 52;
       fx.light(car.pos.x + Math.sin(a - 0.5) * 5, car.pos.y + 3.2, car.pos.z + Math.cos(a - 0.5) * 5, 2.4, 1, 0.86, 0.68);
     } else {
@@ -2326,6 +2369,8 @@ async function boot() {
         sound,
         car,
         horde,
+        hull,
+        inkOf,
         jobs,
         hook,
         get tied() {

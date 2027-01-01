@@ -3,6 +3,7 @@
 // Better machines switch more on with looks(): moon shadows, shadows from the head lamps, relief, mirrors in the wet.
 import * as THREE from "three";
 import { HALF } from "./map";
+import { SKIN_GLSL } from "./skins";
 
 /** Scale of the moon shadow heights kept in the alpha of uEmit: 0 is MOON_0 metres below zero, 255 is MOON_H above that. */
 export const MOON_H = 45,
@@ -272,14 +273,22 @@ flat in vec4 vT;
 #define PA uPaint
 #define PB uPaint2
 #define RU uRust
+${SKIN_GLSL}
 #endif
 void main(){
 #ifdef INST
   melt(floor(vT.a));
 #endif
-  vec3 n=normalize(vN), v=normalize(vP-uEye); int k=int(vC.a*255.+.5); vec3 c=vC.rgb; float sp=.25; vec3 e=vec3(0.);
+  vec3 n=normalize(vN), v=normalize(vP-uEye); int k=int(vC.a*255.+.5); vec3 c=vC.rgb; float sp=.25,gold=0.; vec3 e=vec3(0.);
+#ifndef INST
+  gPx=max(length(fwidth(vL))*.62,2e-4);
+#endif
   if(k<2){ vec3 a=abs(vM); vec2 q=a.y>.75?vL.xz*.33:(a.x>a.z?vL.zy*vec2(.36,.42):vL.xy*vec2(.36,.42)); q+=RU*3.7; vec3 no=texture(uTex,vec3(q*.55,31.)).rgb, fi=texture(uTex,vec3(q*2.3,31.)).rgb; float mask=texture(uTex,vec3(q,25.)).a, low=smoothstep(1.,.2,vL.y)*.20+a.y*.04, ma=mask*.34+no.r*.56+fi.g*.20, ru=smoothstep(1.06-RU*(.66+low),1.13-RU*(.63+low),ma);
-    vec3 p=(k==0?PA:PB)*c*(.86+.28*no.g); float dirt=smoothstep(.85,.15,vL.y)*(.35+.5*fi.r)+a.y*.10*no.b; p=mix(p,vec3(.085,.075,.062),clamp(dirt,0.,.75)); vec3 r=mix(vec3(.23,.085,.032),vec3(.075,.036,.024),fi.g)*(.5+.5*c); r*=.75+.5*fi.b; c=mix(p,r,ru); sp=mix(1.,.05,clamp(ru+dirt*.7,0.,1.)); c=mix(c,c*.35,uHurt*smoothstep(.35,.7,texture(uTex,vec3(q*.9,31.)).r)); }
+    vec3 p=k==0?PA:PB;
+#ifndef INST
+    if(uSkin>0&&vL.y<uBody.w+.04) skin(p,e,gold,k==1,vL,vM,no,fi);
+#endif
+    p*=c*(.86+.28*no.g); float dirt=smoothstep(.85,.15,vL.y)*(.35+.5*fi.r)+a.y*.10*no.b; p=mix(p,vec3(.085,.075,.062),clamp(dirt,0.,.75)); vec3 r=mix(vec3(.23,.085,.032),vec3(.075,.036,.024),fi.g)*(.5+.5*c); r*=.75+.5*fi.b; c=mix(p,r,ru); sp=mix(1.,.05,clamp(ru+dirt*.7,0.,1.))*(1.+abs(gold)); e*=1.-.8*clamp(ru+dirt,0.,1.); c=mix(c,c*.35,uHurt*smoothstep(.35,.7,texture(uTex,vec3(q*.9,31.)).r)); }
   else if(k==2){ sp=1.; c=vec3(.012,.015,.018)*vC.r; }          // glass
   else if(k==3){ sp=.12; c*=.55; }                                       // rubber, plastic
   else if(k==4){ sp=.9; }                                        // bright metal
@@ -291,15 +300,22 @@ void main(){
     float on=step(.5,fract(uTime*1.7+(vC.r>.5?0.:.5)))*step(.35,fract(uTime*8.5)); e=vC.rgb*on*step(fract(vT.a),.8)*1.5;
 #endif
     c*=.35; sp=.8; }
+#ifndef INST
+  if(uSkin==10&&k==4){ gold=1.; c*=vec3(1.,.62,.16); }
+#endif
   vec3 l=shine(vP,n,vL.y); vec3 col=c*l; vec3 r=reflect(v,n); float ndv=max(0.,-dot(n,v)), fr=sp*((k==2?.10:k==4?.45:.05)+.9*pow(1.-ndv,4.5)); vec2 o=r.xz*(r.y>.05?4./max(r.y,.3):3.); vec3 m=texture(uEmit,(vP.xz+o)/SPAN+.5,2.).rgb; m*=m;
   float ea=max(0.,dot(normalize(r.xz+1e-4),vec2(.8,-.6))), cl=texture(uTex,vec3(r.xz/(abs(r.y)+.25)*.11,31.)).r; vec3 env=mix(vec3(.020,.019,.019),mix(vec3(.10,.115,.16),vec3(.05,.06,.095),clamp(r.y*1.3,0.,1.))*(.45+1.1*cl)+vec3(.50,.17,.05)*ea*ea*exp(-max(r.y,0.)*5.),smoothstep(-.06,.10,r.y)); env+=vec3(.9,.95,1.)*pow(max(0.,dot(r,normalize(vec3(-.45,.34,.66)))),90.)*.8;
-  col+=(env*1.5+m*4.)*fr+m*sp*.12*smoothstep(-.1,.4,r.y); col*=mix(.45,1.,smoothstep(.1,.55,vL.y+max(n.y,0.)));
+  vec3 tone1=mix(vec3(1.),vec3(1.9,1.08,.27),max(gold,0.)); fr+=max(gold,0.)*.62; col+=(env*1.5+m*4.)*fr*tone1+m*sp*.12*smoothstep(-.1,.4,r.y); col*=mix(.45,1.,smoothstep(.1,.55,vL.y+max(n.y,0.)));
   outC=vec4(finish(col+e,vP),1.); }`,
     {
       more: {
         uPaint: { value: new THREE.Color(0.5, 0.2, 0.1) },
         uPaint2: { value: new THREE.Color(0.6, 0.58, 0.5) },
         uRust: { value: 0.4 },
+        uSkin: { value: 0 },
+        uBody: { value: new THREE.Vector4(2, 0.85, 0.95, 1.4) },
+        uGlass: { value: new THREE.Vector4(0.3, 0.7, 0.2, -1.5) },
+        uInk: { value: new THREE.Color(0.1, 0.75, 1) },
         uLit: { value: 1 },
         uStop: { value: 0 },
         uHurt: { value: 0 },

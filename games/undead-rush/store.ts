@@ -9,7 +9,7 @@ try {
 } catch {
   /* storage is switched off: the run still works, nothing is remembered */
 }
-const KEYS = ["lang", "q", "auto", "grain", "vhs", "fm", "music", "sound", "car", "parts", "arms", "arm", "up", "best", "tip", "seen", "fps"].map((k) => `ur_${k}`);
+const KEYS = ["lang", "q", "auto", "grain", "vhs", "fm", "music", "sound", "car", "parts", "arms", "arm", "up", "look", "skins", "best", "tip", "seen", "fps"].map((k) => `ur_${k}`);
 export const load = (k: string): string | null => {
   try {
     return shelf?.getItem(k) ?? null;

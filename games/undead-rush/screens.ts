@@ -44,7 +44,8 @@ export class Screens {
     for (const b of document.querySelectorAll<HTMLElement>("[data-open]")) b.setAttribute("aria-expanded", String(p === b.dataset.open));
     // the garage draws its buttons again here, so the focus comes after
     this.onPanel();
-    if (p) ($(`#${p} [aria-pressed="true"]`) ?? $(`#${p}`).querySelector("button:not(:disabled):not([data-close])") as HTMLElement | null)?.focus({ preventScroll: true });
+    if (p)
+      ($(`#${p} [aria-pressed="true"]`) ?? ($(`#${p}`).querySelector("button:not(:disabled):not([data-close])") as HTMLElement | null))?.focus({ preventScroll: true });
     else if (was && this.at) ($(`#${this.at} [data-open="${was}"]`) ?? $(`#${this.at} .main`))?.focus({ preventScroll: true });
   }
   result(r: Result) {
