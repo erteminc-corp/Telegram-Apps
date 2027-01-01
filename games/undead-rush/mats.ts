@@ -52,7 +52,7 @@ uniform highp sampler2DShadow uShad; uniform mat4 uShadM;
 /** 1 where the head lamps reach, 0 behind something. Outside of the shadow picture everything is lit. */
 float headShade(vec3 p,vec3 n){ vec4 q=uShadM*vec4(p+n*(.05+.003*distance(p,uLamp)),1.); if(q.w<.5) return 1.; vec3 s=q.xyz/q.w; if(max(abs(s.x),abs(s.y))>.99||s.z>1.) return 1.; s=s*.5+.5; vec2 t=SHADE;
 #ifdef SOFT
-  float k=0.; for(int i=-1;i<2;i++) for(int j=-1;j<2;j++) k+=textureLod(uShad,vec3(s.xy+vec2(i,j)*t*1.25,s.z),0.); k/=9.;
+  t*=1.25; float k=(${[-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => `texture(uShad,vec3(s.xy+t*vec2(${i},${j}),s.z))`)).join("+")})/9.;
 #else
   float k=(texture(uShad,vec3(s.xy+t*vec2(-.6,-.6),s.z))+texture(uShad,vec3(s.xy+t*vec2(.6,-.6),s.z))+texture(uShad,vec3(s.xy+t*vec2(-.6,.6),s.z))+texture(uShad,vec3(s.xy+t*vec2(.6,.6),s.z)))*.25;
 #endif
