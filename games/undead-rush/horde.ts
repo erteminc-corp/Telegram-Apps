@@ -10,7 +10,7 @@ import { base, ground, inPond, overlap, push, ray, road, top, water } from "./ma
 import { make } from "./mats";
 
 const NB = 17, [PEL, SPI, CHE, NEC, HEA, UAL, LAL, HAL, UAR, LAR, HAR, THL, CAL, FOL, THR, CAR_, FOR] = Array.from({ length: NB }, (_, i) => i) as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
-const PARENT = [-1, PEL, SPI, CHE, NEC, CHE, UAL, LAL, CHE, UAR, LAR, PEL, THL, CAL, PEL, THR, CAR_], CLIPS = ["walkA", "walkB", "walkC", "run", "attack", "idle", "crawl", "fly", "downA", "downB"] as const, FR = 32;
+const PARENT = [-1, PEL, SPI, CHE, NEC, CHE, UAL, LAL, CHE, UAR, LAR, PEL, THL, CAL, PEL, THR, CAR_], CLIPS = ["walkA", "walkB", "walkC", "run", "attack", "idle", "crawl", "fly", "downA", "downB", "wave"] as const, FR = 32;
 type Clip = (typeof CLIPS)[number]; const clipId = (c: Clip) => CLIPS.indexOf(c);
 type Meta = { joints: number[][]; height: number };
 /** Joint turns for a clip at phase p (0..1). */
@@ -20,6 +20,7 @@ function pose(c: Clip, p: number): { e: number[]; hip: number; lean: number } {
   if (c === "walkA") gait(0.42, 0.45, -1.25, -0.5, 0.05, 0.35); else if (c === "walkB") gait(0.45, 0.9, -1.4, -1.25, 0.1, -0.2); else if (c === "walkC") gait(0.34, 0.25, -0.15, -0.9, 0.22, -0.5); else if (c === "run") gait(0.95, 0.95, -1.5, -1.1, 0.25, 0.1);
   else if (c === "attack") { const f = Math.sin(a * 2) * 0.5, g = Math.cos(a * 2) * 0.5; S(THL, -0.25); S(CAL, 0.3); S(THR, 0.25); S(CAR_, 0.2); S(SPI, 0.3, f * 0.3); S(CHE, 0.2, f * 0.4); S(HEA, -0.4, g * 0.3); S(UAL, -2 + f, 0.1, 0.1); S(UAR, -1.9 - f, -0.1, -0.1); S(LAL, -0.6 - g); S(LAR, -0.6 + g); hip = -0.05; }
   else if (c === "idle") { S(THL, -0.1, 0, 0.05); S(CAL, 0.2); S(THR, 0.06, 0, -0.06); S(CAR_, 0.06); S(SPI, 0.28 + s * 0.02, 0, 0.06 + s * 0.04); S(CHE, 0.24, s * 0.06); S(NEC, 0.1, 0, 0.3); S(HEA, 0.1 + s * 0.05, k * 0.1, 0.2); S(UAL, -0.1 + s * 0.04); S(UAR, -0.2 - s * 0.04); S(LAL, -0.25); S(LAR, -0.35); S(HAL, 0.4); S(HAR, 0.4); }
+  else if (c === "wave") { S(THL, -0.04, 0, 0.06); S(THR, 0.04, 0, -0.06); S(CAL, 0.06); S(CAR_, 0.06); S(SPI, 0.02, s * 0.05, s * 0.04); S(CHE, 0, s * 0.05); S(UAL, -2.75, 0, 0.25 + s * 0.3); S(LAL, -0.25, 0, s2 * 0.25); S(UAR, -2.6, 0, -0.3 + k * 0.3); S(LAR, -0.35, 0, -s2 * 0.25); S(HEA, -0.08, s * 0.1); hip = -0.02 + Math.abs(s) * 0.03; }
   else if (c === "crawl") { lean = 1.42; hip = -0.74; S(UAL, -2.5 + s * 0.6, 0, 0.3); S(UAR, -2.5 - s * 0.6, 0, -0.3); S(LAL, -0.7 - s * 0.5); S(LAR, -0.7 + s * 0.5); S(NEC, -0.6); S(HEA, -0.45, s * 0.2); S(THL, 0.1 + s * 0.15, 0, 0.15); S(THR, 0.1 - s * 0.15, 0, -0.15); S(CAL, 0.2); S(CAR_, 0.2); }
   else if (c === "fly") { for (const [i, m, o] of [[UAL, 1.5, 0], [UAR, 1.5, 2], [LAL, 1, 4], [LAR, 1, 1], [THL, 0.9, 3], [THR, 0.9, 5], [CAL, 0.8, 2], [CAR_, 0.8, 4], [SPI, 0.35, 1], [NEC, 0.4, 3]] as const) S(i, Math.sin(a + o) * m * 0.8 + (i === CAL || i === CAR_ ? 0.6 : 0), 0, Math.cos(a + o * 2) * m * 0.5); }
   else { const d = c === "downA" ? 1 : 0; S(UAL, d ? -1.3 : -0.2, 0, 0.9); S(UAR, d ? -0.3 : -1.5, 0, -0.7); S(LAL, -0.7); S(LAR, d ? -1 : -0.3); S(THL, d ? -0.6 : -0.1, 0, 0.25); S(THR, d ? 0 : -0.5, 0, -0.2); S(CAL, d ? 1 : 0.2); S(CAR_, d ? 0.1 : 0.9); S(HEA, 0, d ? 0.7 : -0.6); }
@@ -39,7 +40,7 @@ export interface Z { body: number; x: number; y: number; z: number; yaw: number;
 export type How = "ram" | "shot" | "blast";
 const CELL = 2.4;
 export class Horde {
-  list: Z[] = []; max = 90; rage = 0; private near: THREE.Mesh[] = []; private far: THREE.Mesh[] = []; private metas: Meta[]; private grid = new Map<number, Z[]>(); private tick = 0;
+  list: Z[] = []; folk: Z[] = []; max = 90; rage = 0; private near: THREE.Mesh[] = []; private far: THREE.Mesh[] = []; private metas: Meta[]; private grid = new Map<number, Z[]>(); private tick = 0;
   onGroan: (z: Z, near: boolean) => void = () => {}; onClaw: (z: Z, dmg: number) => void = () => {}; onKill: (z: Z, how: How, v: number) => void = () => {}; onRam: (z: Z, v: number) => void = () => {};
   constructor(scene: THREE.Scene, buf: ArrayBuffer, lodOnly: boolean) {
     const chars = Object.values(meta.chars); this.metas = chars; const tex = bake(chars);
@@ -57,10 +58,13 @@ export class Horde {
         else if(reg==2){ c=leg*(.6+.8*b.b); c=mix(c,rot,smoothstep(.63,.66,a.b*.7+b.r*.35)); c*=mix(.5,1.,smoothstep(.0,.45,vR.y)); }
         else if(reg==3) c=vec3(.035,.03,.026); else if(reg==4) c=mix(vec3(.05,.04,.03),vec3(.16,.14,.12),h1(sd+.4))*(.5+b.b); else c=vec3(.42,.36,.20);
         float gore=smoothstep(.72,.80,b.r*.45+a.b*.35+bl*.24+.16*exp(-pow((vR.y-uMouth+.06)*9.,2.))*step(0.,vR.z)); c=mix(c,vec3(.085,.010,.007)*(.6+.8*b.g),gore*.9); c*=mix(.4,1.,vI.y/255.);
-        float fr=pow(1.-max(0.,-dot(n,normalize(vP-uEye))),3.); vec3 l=shine(vP,n,vG); c*=l; c+=(uFog*.9+lamps(vP.xz).rgb*.05)*fr*.55; if(reg==5) c+=vec3(.9,.42,.08)*.55; c=mix(c,vec3(1.,.5,.3),vZ.w*.13); outC=vec4(finish(c,vP),1.); }`, { more: { uBones: { value: tex }, uPel: { value: c.joints[0]![1]! }, uMouth: { value: c.height - 0.19 } } });
+        if(vZ.z>3.5){ vec3 sk=mix(vec3(.40,.25,.17),vec3(.20,.115,.075),step(.6,h1(sd))); float fa=reg==0?1.:0.; c=reg==0?sk*(.8+.3*b.g):reg==1?(h1(sd+.1)<.5?vec3(.50,.20,.04):vec3(.10,.26,.40))*(.7+.5*b.b):reg==2?vec3(.07,.09,.14)*(.7+.6*b.b):reg==3?vec3(.05,.035,.025):vec3(.07,.045,.03); float hy=vR.y-uMouth, ax=abs(vR.x); if(fa>.5&&hy>-.1&&vR.z>.03) c*=1.-.8*exp(-dot(vec2(ax-.033,hy-.066)*60.,vec2(ax-.033,hy-.066)*60.)); c*=.5*mix(.45,1.,vI.y/255.); }
+        float fr=pow(1.-max(0.,-dot(n,normalize(vP-uEye))),3.); vec3 l=shine(vP,n,vG); c*=l; c+=(uFog*.9+lamps(vP.xz).rgb*.05)*fr*.55; if(reg==5&&vZ.z<3.5) c+=vec3(.9,.42,.08)*.55; c*=1.+vZ.w*.9; outC=vec4(finish(c,vP),1.); }`, { more: { uBones: { value: tex }, uPel: { value: c.joints[0]![1]! }, uMouth: { value: c.height - 0.19 } } });
       const o = new THREE.Mesh(geo(lod || lodOnly ? c.lod : (c as unknown as typeof c.lod)), m); o.frustumCulled = false; o.renderOrder = -1; scene.add(o); (lod ? this.far : this.near)[b] = o; } });
   }
   make(x: number, z: number, kind?: Z["kind"]): Z { const r = Math.random; const k = kind ?? (r() < 0.10 + this.rage * 0.3 ? 1 : r() < 0.06 ? 2 : r() < 0.02 + this.rage * 0.05 ? 3 : 0), s = r(), o: Z = { body: Math.floor(r() * this.metas.length), x, y: top(x, z), z, yaw: r() * 6.28, spd: 0, want: 0, ph: r(), t: r() * 5, seed: s, kind: k, st: "roam", hp: k === 3 ? 900 : 60, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0, wx: 0, wy: 0, wz: 0, blood: 0.2 + r() * 0.6, cd: 0, voice: 1 + r() * 8, clip: "idle", scale: k === 3 ? 1.5 : 0.94 + r() * 0.12, tx: x, tz: z, flash: 0, stuck: 0 }; if (k === 3) o.body = 1; this.list.push(o); return o; }
+  /** Somebody alive, waiting to be picked up. */
+  person(x: number, z: number): Z { const o = this.make(x, z, 0); this.list.pop(); o.clip = "wave"; o.blood = 0; o.scale = 0.97 + o.seed * 0.06; this.folk.push(o); return o; }
   spawn(car: Car, budget: number, cam: THREE.Vector3) {
     const r = Math.random; this.list = this.list.filter((a) => { const d = Math.hypot(a.x - car.pos.x, a.z - car.pos.z); return d < 125 && !(a.st === "down" && (a.t > 16 || (a.t > 5 && d > 45))); });
     let alive = 0; for (const a of this.list) if (a.st !== "down" && a.st !== "fly") alive++;
@@ -91,7 +95,7 @@ export class Horde {
   }
   /** Writes the ones in view. */
   draw(f: THREE.Frustum, eye: THREE.Vector3, lod: number, far: number) {
-    const n = new Array<number>(10).fill(0), sp = SPH; for (const a of this.list) { const flat = a.st === "fly" || a.st === "down", pel = this.metas[a.body]!.joints[0]![1]! * a.scale; sp.center.set(a.x, a.y + (flat ? 0 : 0.9), a.z); sp.radius = 1.3 * a.scale; const d = sp.center.distanceTo(eye); if (d > far || !f.intersectsSphere(sp)) continue; const s = d > lod ? 1 : 0, k = a.body + s * 5, i = n[k]!; if (i >= 128) continue; n[k] = i + 1; const g = (s ? this.far : this.near)[a.body]!.geometry, A = g.attributes.iA!.array, B = g.attributes.iB!.array, C = g.attributes.iC!.array, c = clipId(a.st === "fly" ? "fly" : a.clip); A[i * 4] = a.x; A[i * 4 + 1] = a.y + (flat ? 0 : pel); A[i * 4 + 2] = a.z; A[i * 4 + 3] = a.yaw; B[i * 4] = flat ? a.rx : 0; B[i * 4 + 1] = flat ? a.rz : 0; B[i * 4 + 2] = a.scale; B[i * 4 + 3] = (a.body * CLIPS.length + c) * FR + Math.min(FR - 1, Math.floor(a.ph * FR)); C[i * 4] = a.seed; C[i * 4 + 1] = a.blood; C[i * 4 + 2] = a.kind; C[i * 4 + 3] = a.flash; }
+    const n = new Array<number>(10).fill(0), sp = SPH; for (const a of [...this.list, ...this.folk]) { const flat = a.st === "fly" || a.st === "down", pel = this.metas[a.body]!.joints[0]![1]! * a.scale; sp.center.set(a.x, a.y + (flat ? 0 : 0.9), a.z); sp.radius = 1.3 * a.scale; const d = sp.center.distanceTo(eye); if (d > far || !f.intersectsSphere(sp)) continue; const s = d > lod ? 1 : 0, k = a.body + s * 5, i = n[k]!; if (i >= 128) continue; n[k] = i + 1; const g = (s ? this.far : this.near)[a.body]!.geometry, A = g.attributes.iA!.array, B = g.attributes.iB!.array, C = g.attributes.iC!.array, c = clipId(a.st === "fly" ? "fly" : a.clip); A[i * 4] = a.x; A[i * 4 + 1] = a.y + (flat ? 0 : pel); A[i * 4 + 2] = a.z; A[i * 4 + 3] = a.yaw; B[i * 4] = flat ? a.rx : 0; B[i * 4 + 1] = flat ? a.rz : 0; B[i * 4 + 2] = a.scale; B[i * 4 + 3] = (a.body * CLIPS.length + c) * FR + Math.min(FR - 1, Math.floor(a.ph * FR)); C[i * 4] = a.seed; C[i * 4 + 1] = a.blood; C[i * 4 + 2] = a.clip === "wave" ? 4 : a.kind; C[i * 4 + 3] = a.flash; }
     for (let b = 0; b < 5; b++) for (const s of [0, 1]) { const o = (s ? this.far : this.near)[b]!, g = o.geometry as THREE.InstancedBufferGeometry, c = n[b + s * 5]!; g.instanceCount = c; o.visible = c > 0; if (c) for (const k of ["iA", "iB", "iC"]) { const q = g.attributes[k] as THREE.InstancedBufferAttribute; q.clearUpdateRanges(); q.addUpdateRange(0, c * 4); q.needsUpdate = true; } }
   }
 }
