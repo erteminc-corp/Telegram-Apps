@@ -66,7 +66,7 @@ void main(){ vec3 p=at(u); float n=ign(gl_FragCoord.xy), ao=1.; o=vec4(0.,0.,0.,
 #endif
 #ifdef BEAMS
   { vec3 w=(inv*vec4(p,1.)).xyz-uEye; float len=length(w); w/=len; len=min(len,46.); vec3 s=vec3(0.); float st=len/float(BEAMS);
-    for(int i=0;i<BEAMS;i++){ vec3 q=uEye+w*(float(i)+n)*st; vec4 m=texture(uLight,q.xz/SPAN+.5); s+=m.rgb*m.rgb*.030*exp(-max(q.y,0.)*.42);
+    for(int i=0;i<BEAMS;i++){ vec3 q=uEye+w*(float(i)+n)*st; vec4 m=textureLod(uLight,q.xz/SPAN+.5,0.); s+=m.rgb*m.rgb*.030*exp(-max(q.y,0.)*.42);
       vec3 k=q-uLamp; float r=length(k), c=dot(k/max(r,.2),uDir), b=smoothstep(.86,.985,c)*uOn/(1.+r*r*.012)*smoothstep(.1,1.6,r);
 #ifdef SHADED
       if(b>.01){ vec4 e=uShadM*vec4(q,1.); vec3 g=e.xyz/e.w; if(e.w>.6&&max(abs(g.x),abs(g.y))<.99) b*=texture(uShad,g*.5+.5); }

@@ -52,7 +52,7 @@ uniform highp sampler2DShadow uShad; uniform mat4 uShadM;
 /** 1 where the head lamps reach, 0 behind something. Outside of the shadow picture everything is lit. */
 float headShade(vec3 p,vec3 n){ vec4 q=uShadM*vec4(p+n*(.05+.003*distance(p,uLamp)),1.); if(q.w<.5) return 1.; vec3 s=q.xyz/q.w; if(max(abs(s.x),abs(s.y))>.99||s.z>1.) return 1.; s=s*.5+.5; vec2 t=SHADE;
 #ifdef SOFT
-  float k=0.; for(int i=-1;i<2;i++) for(int j=-1;j<2;j++) k+=texture(uShad,vec3(s.xy+vec2(i,j)*t*1.25,s.z)); k/=9.;
+  float k=0.; for(int i=-1;i<2;i++) for(int j=-1;j<2;j++) k+=textureLod(uShad,vec3(s.xy+vec2(i,j)*t*1.25,s.z),0.); k/=9.;
 #else
   float k=(texture(uShad,vec3(s.xy+t*vec2(-.6,-.6),s.z))+texture(uShad,vec3(s.xy+t*vec2(.6,-.6),s.z))+texture(uShad,vec3(s.xy+t*vec2(-.6,.6),s.z))+texture(uShad,vec3(s.xy+t*vec2(.6,.6),s.z)))*.25;
 #endif
@@ -313,7 +313,7 @@ export const puff = make(
 void main(){ vec3 r=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]),u=vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]); if(iB.w>1.5&&iB.w<2.5) u=vec3(0.,1.,0.); vec2 q=position; if(iB.w<.5||iB.w>2.5){ float c=cos(iB.z),s=sin(iB.z); q=mat2(c,s,-s,c)*q; } vec3 p=iA.xyz+r*q.x*iB.x+u*q.y*iB.y; vU=position; vC=iC; vS=vec2(iB.w,iA.w); vP=p; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
   /* glsl */ `in vec2 vU; in vec4 vC; flat in vec2 vS; in vec3 vP;
 void main(){ float r=length(vU), d=distance(vP,uEye), f=1.-smoothstep(uFar*.25,uFar*.95,d); 
-  if(vS.x<.5){ float n=texture(uTex,vec3(vU*.17+vS.y*.37,31.)).r; float a=smoothstep(1.,.15,r+(n-.5)*.9)*vC.a; vec3 l=vC.rgb*(lamps(vP.xz).rgb*.55+uFog*2.+uFlashC*uFlash.w*.12/(1.+dot(uFlash.xyz-vP,uFlash.xyz-vP)*.1)); outC=vec4(pow(l,vec3(1./2.2))*a*f,a*f); }
+  if(vS.x<.5){ float n=texture(uTex,vec3(vU*.17+vS.y*.37,31.)).r, m=texture(uTex,vec3(vU*.42+vS.y*.71+.3,31.)).r; float a=smoothstep(1.05,.2,r+(n-.5)*.8+(m-.5)*.7)*smoothstep(1.,.7,r)*vC.a; vec3 l=vC.rgb*(.55+.9*m)*(lamps(vP.xz).rgb*.55+uFog*2.+uFlashC*uFlash.w*.12/(1.+dot(uFlash.xyz-vP,uFlash.xyz-vP)*.1)); outC=vec4(pow(l,vec3(1./2.2))*a*f,a*f); }
   else if(vS.x<1.5){ float g=max(0.,1.-r); g=g*g*(.35+.65*g*g); outC=vec4(vC.rgb*g*f,0.); }
   else if(vS.x<2.5){ vec2 q=vU*.5+.5; float n=texture(uTex,vec3(q.x*.35+vS.y*.3,q.y*.25-uTime*.55+vS.y,31.)).r, m=texture(uTex,vec3(q.x*.6+vS.y*.7,q.y*.4-uTime*.9,31.)).r; float w=1.-abs(vU.x)*(1.15+q.y*1.1); float a=smoothstep(.30,.75,w*(1.25-q.y)*(.45+n*.75+m*.35))*smoothstep(0.,.12,q.y); vec3 c=mix(vec3(.9,.16,.02),vec3(1.,.66,.2),smoothstep(.2,.95,a)); outC=vec4(c*a*vC.a*f*1.15,a*.25*f); }
   else { float a=step(max(abs(vU.x),abs(vU.y)),1.)*vC.a; outC=vec4(vC.rgb*a*f,a*f*.6); } }`,
