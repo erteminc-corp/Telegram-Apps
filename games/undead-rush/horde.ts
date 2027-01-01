@@ -258,10 +258,18 @@ export function figure(buf: ArrayBuffer, b: number, clip: Clip): { p: number[]; 
     n: number[] = [];
   let low = 9;
   for (let v = 0; v < c.nv; v++) {
-    const x = q[v * 3]! / 16000, y = q[v * 3 + 1]! / 16000, z = q[v * 3 + 2]! / 16000, a = nq[v * 4]!, e = nq[v * 4 + 1]!, g = nq[v * 4 + 2]!, o = [0, 0, 0], m = [0, 0, 0];
+    const x = q[v * 3]! / 16000,
+      y = q[v * 3 + 1]! / 16000,
+      z = q[v * 3 + 2]! / 16000,
+      a = nq[v * 4]!,
+      e = nq[v * 4 + 1]!,
+      g = nq[v * 4 + 2]!,
+      o = [0, 0, 0],
+      m = [0, 0, 0];
     let w = 0;
     for (let k = 0; k < 3; k++) {
-      const t = bw[v * 4 + k]!, r = row + bi[v * 4 + k]! * 12;
+      const t = bw[v * 4 + k]!,
+        r = row + bi[v * 4 + k]! * 12;
       if (!t) continue;
       w += t;
       for (let j = 0; j < 3; j++) {

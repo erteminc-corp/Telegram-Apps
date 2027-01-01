@@ -116,9 +116,21 @@ const dress = (m: THREE.RawShaderMaterial) => {
   m.needsUpdate = true;
 };
 /** What the picture can do besides the plain version. shade: size of the shadow picture, 0 for none. */
-export interface Looks { moon: boolean; shade: number; soft: boolean; bump: boolean; mirror: boolean }
+export interface Looks {
+  moon: boolean;
+  shade: number;
+  soft: boolean;
+  bump: boolean;
+  mirror: boolean;
+}
 export function looks(o: Looks) {
-  on = { MOON: o.moon && "1", SHADE: o.shade > 0 && `vec2(${(1 / o.shade).toFixed(8)},${(2 / o.shade).toFixed(8)})`, SOFT: o.soft && "1", BUMP: o.bump && "1", MIRROR: o.mirror && "1" };
+  on = {
+    MOON: o.moon && "1",
+    SHADE: o.shade > 0 && `vec2(${(1 / o.shade).toFixed(8)},${(2 / o.shade).toFixed(8)})`,
+    SOFT: o.soft && "1",
+    BUMP: o.bump && "1",
+    MIRROR: o.mirror && "1",
+  };
   made.forEach(dress);
 }
 /** The same shape without colour, for the shadow picture. */

@@ -55,6 +55,7 @@ html = html.replace(/<script type="module"[^>]*src="\.\/([^"]+)"[^>]*><\/script>
 html = html.replace("</body>", () => `<script type="module">${code.replaceAll("</script", "<\\/script").replaceAll("<!--", "<\\!--")}</script>\n</body>`);
 writeFileSync(page, html);
 for (const f of used) rmSync(f);
+rmSync(join(dir, "files"), { recursive: true, force: true });
 
 for (const name of ["portal", "single"]) {
   const all = readdirSync(join(out, name), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()),

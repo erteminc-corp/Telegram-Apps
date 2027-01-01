@@ -75,7 +75,21 @@ void main(){ vec3 p=at(u); float n=ign(gl_FragCoord.xy), ao=1.; o=vec4(0.,0.,0.,
     o.rgb=s*st*(.3+.35*uMist+.6*uRain+.5*uGloom); o.rgb=sqrt(o.rgb); }
 #endif
   o.a=ao; }`,
-    { lens: { value: this.lens }, inv: { value: this.inv }, uEye: U.uEye, uLamp: U.uLamp, uDir: U.uDir, uFog: U.uFog, uOn: U.uOn, uRain: U.uRain, uMist: U.uMist, uGloom: U.uGloom, uLight: U.uLight, uShad: U.uShad, uShadM: U.uShadM },
+    {
+      lens: { value: this.lens },
+      inv: { value: this.inv },
+      uEye: U.uEye,
+      uLamp: U.uLamp,
+      uDir: U.uDir,
+      uFog: U.uFog,
+      uOn: U.uOn,
+      uRain: U.uRain,
+      uMist: U.uMist,
+      uGloom: U.uGloom,
+      uLight: U.uLight,
+      uShad: U.uShad,
+      uShadM: U.uShadM,
+    },
   );
   private blur = pass(
     "uniform sampler2D a; void main(){ float d=texture(t,u).a, w=0.; vec4 s=vec4(0.); for(int i=-2;i<2;i++) for(int j=-2;j<2;j++){ vec2 q=u+(vec2(i,j)+.5)*px; float e=texture(t,q).a, k=1./(.02+abs(e-d)/max(d,.5)); s+=texture(a,q)*k; w+=k; } o=s/w; }",
@@ -163,9 +177,18 @@ void main(){ vec3 p=at(u); float n=ign(gl_FragCoord.xy), ao=1.; o=vec4(0.,0.,0.,
       const W = Math.max(2, w >> 1),
         H = Math.max(2, h >> 1),
         o = { depthBuffer: false, generateMipmaps: false, type: THREE.HalfFloatType } as const;
-      this.rt = new THREE.WebGLRenderTarget(w, h, { samples: x.samples, generateMipmaps: false, stencilBuffer: false, ...(deep ? { depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType) } : {}) });
+      this.rt = new THREE.WebGLRenderTarget(w, h, {
+        samples: x.samples,
+        generateMipmaps: false,
+        stencilBuffer: false,
+        ...(deep ? { depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType) } : {}),
+      });
       if (deep) this.small = new THREE.WebGLRenderTarget(W, H, o);
-      if (x.ao || x.beams) this.air = [new THREE.WebGLRenderTarget(W, H, { depthBuffer: false, generateMipmaps: false }), new THREE.WebGLRenderTarget(W, H, { depthBuffer: false, generateMipmaps: false })];
+      if (x.ao || x.beams)
+        this.air = [
+          new THREE.WebGLRenderTarget(W, H, { depthBuffer: false, generateMipmaps: false }),
+          new THREE.WebGLRenderTarget(W, H, { depthBuffer: false, generateMipmaps: false }),
+        ];
       for (let i = 0; i < x.bloom; i++) this.glow.push(new THREE.WebGLRenderTarget(Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1)), o));
       const d = (this.airM.defines = {} as Record<string, string | number>);
       d.SPAN = "448.0";

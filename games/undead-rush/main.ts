@@ -126,7 +126,10 @@ async function boot() {
     size();
   };
   const bulbs = things.lamps(),
-    halos = new Halos(scene, bulbs.map((b) => ({ ...b, c: city.emits[b.light]!.c })));
+    halos = new Halos(
+      scene,
+      bulbs.map((b) => ({ ...b, c: city.emits[b.light]!.c })),
+    );
   const job = new Rescue(scene, horde),
     jobs = new Jobs(scene, horde);
   horde.max = Q.max;
@@ -254,7 +257,8 @@ async function boot() {
           b = clamp(v + more, a, 1);
         return `<dd><i style="width:${Math.round(a * 100)}%"></i><u style="width:${Math.round((b - a) * 100)}%"></u></dd>`;
       };
-    $("#specs").innerHTML = `<dt>${T("speed")}</dt>${pct((S.top - 20) / 20, (S.top * lv.engine * 0.035) / 20)}<dt>${T("grip")}</dt>${pct((S.grip - 0.9) / 0.5, (S.grip * lv.tyre * 0.045) / 0.5)}<dt>${T("armour")}</dt>${pct(S.hp / 300, (S.hp * lv.plate * 0.16) / 300)}`;
+    $("#specs").innerHTML =
+      `<dt>${T("speed")}</dt>${pct((S.top - 20) / 20, (S.top * lv.engine * 0.035) / 20)}<dt>${T("grip")}</dt>${pct((S.grip - 0.9) / 0.5, (S.grip * lv.tyre * 0.045) / 0.5)}<dt>${T("armour")}</dt>${pct(S.hp / 300, (S.hp * lv.plate * 0.16) / 300)}`;
   };
   // ---- weapons: 0 is not bought yet, 1 and up is the level
   let parts = Number(load("ur_parts")) || 0;
@@ -351,7 +355,9 @@ async function boot() {
     tuned = () => {
       keep("ur_fm", String(radio.at));
       keep("ur_music", radio.on ? "1" : "0");
-      knob.innerHTML = radio.on ? `<b>♪ ${radio.label}<kbd>${keyName("KeyT")}</kbd></b><span>${radio.song.title} · ${radio.song.by}</span>` : `<b>♪ ${T("off")}<kbd>${keyName("KeyT")}</kbd></b>`;
+      knob.innerHTML = radio.on
+        ? `<b>♪ ${radio.label}<kbd>${keyName("KeyT")}</kbd></b><span>${radio.song.title} · ${radio.song.by}</span>`
+        : `<b>♪ ${T("off")}<kbd>${keyName("KeyT")}</kbd></b>`;
       knob.setAttribute("aria-label", `${T("music")}: ${radio.on ? radio.label : T("off")}`);
     },
     dial = () => {
@@ -568,7 +574,8 @@ async function boot() {
     pad: Gamepad | null = null,
     padded = false;
   const rumble = (k: number, ms: number) => {
-    if (padded) void pad?.vibrationActuator?.playEffect?.("dual-rumble", { duration: ms, strongMagnitude: clamp(k, 0, 1), weakMagnitude: clamp(k * 0.6, 0, 1) }).catch(() => {});
+    if (padded)
+      void pad?.vibrationActuator?.playEffect?.("dual-rumble", { duration: ms, strongMagnitude: clamp(k, 0, 1), weakMagnitude: clamp(k * 0.6, 0, 1) }).catch(() => {});
   };
   const buttons = (dt: number) => {
     pad = navigator.getGamepads?.().find((g) => g?.connected) ?? null;
@@ -918,7 +925,8 @@ async function boot() {
   };
   portal.onSilence = hush;
   const options = () => {
-    const sw = (k: string, w: Word, v: boolean) => `<div class="row"><p id="o-${k}">${T(w)}</p><button role="switch" data-s="${k}" aria-labelledby="o-${k}" aria-checked="${v}">${T(v ? "on" : "off")}</button></div>`,
+    const sw = (k: string, w: Word, v: boolean) =>
+        `<div class="row"><p id="o-${k}">${T(w)}</p><button role="switch" data-s="${k}" aria-labelledby="o-${k}" aria-checked="${v}">${T(v ? "on" : "off")}</button></div>`,
       set = (k: string, list: readonly string[], now: string, name: (v: string) => string) =>
         `<div class="set">${list.map((v) => `<button data-${k}="${v}" aria-pressed="${v === now}">${name(v)}</button>`).join("")}</div>`;
     $("#opts").innerHTML =
@@ -2251,7 +2259,8 @@ async function boot() {
     const fps = frames / acc;
     work = cpu / frames;
     if (showStats)
-      $("#stat").textContent = `${Math.round(fps)} FPS  ${work.toFixed(1)} ms  ${gl.info.render.calls} draws  ${Math.round(gl.info.render.triangles / 1000)}k tris  ${Math.round(scale * 100)}%`;
+      $("#stat").textContent =
+        `${Math.round(fps)} FPS  ${work.toFixed(1)} ms  ${gl.info.render.calls} draws  ${Math.round(gl.info.render.triangles / 1000)}k tris  ${Math.round(scale * 100)}%`;
     if (acc < 2) {
       if (fps < 50 && scale > LEAST) {
         scale = Math.max(LEAST, scale * (fps < 35 ? 0.82 : 0.91));
