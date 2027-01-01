@@ -67,7 +67,7 @@ void main(){ vec3 n=normalize(vN); vec4 t=texture(uTex,vec3(vUv,vK.x));
 #ifndef LEAF
   float k=vK.y; if(k>.5){ vec3 g=t.rgb*t.a;
     if(k<1.5){ vec2 w=floor(vUv*2.); float r=h21(w+vK.z*7.13); float on=step(.80,r)*step(.35,t.a); g=mix(vec3(1.,.60,.24),vec3(.55,.75,.85),step(.965,r))*on*t.a*(.45+.55*h21(w+3.7))*(.35+2.4*t.b); }
-    else if(k<2.5) g*=vec3(1.5,1.2,.85)*1.15; else { float z=vK.z, b=k<3.5?1.:step(.22,fract(sin(floor(uTime*9.+z*17.)*12.9+z)*437.5)); g*=2.3*b; }
+    else if(k<2.5) g*=vec3(1.5,1.2,.85)*1.15; else { float z=vK.z, b=k<3.5?1.:step(.22,fract(sin(floor(uTime*9.+z*17.)*12.9+z)*437.5)); g*=2.3*b; if(k>4.5) g=vC.rgb; }
     c+=g; }
 #endif
   outC=vec4(finish(c,vP),1.); }`;

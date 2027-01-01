@@ -9,8 +9,8 @@ export class Post {
       const mat3 Y=mat3(.299,.596,.211,.587,-.274,-.523,.114,-.322,.312), R=mat3(1.,1.,1.,.956,-.272,-1.106,.621,-.647,1.703);
       void main(){ vec3 c; float f=floor(time*24.); vec2 px=floor(gl_FragCoord.xy*min(1.,1080./res.y));
         if(vhs>.5){ vec2 p=u; float line=floor(u.y*270.);
-          p.x+=(h(vec2(line,f))-.5)*.0009+sin(u.y*9.+time*1.3)*.00035;                       // lines do not sit quite still
-          float roll=fract(u.y*.9+time*.055), band=smoothstep(.0,.02,roll)*smoothstep(.07,.03,roll); p.x+=band*(h(vec2(line,f+9.))-.5)*.004;
+          p.x+=(h(vec2(line,f))-.5)*.00028+sin(u.y*9.+time*1.3)*.0002;                       // lines do not sit quite still
+          float roll=fract(u.y*.9+time*.055), band=smoothstep(.0,.02,roll)*smoothstep(.07,.03,roll); p.x+=band*(h(vec2(line,f+9.))-.5)*.0022;
           float foot=smoothstep(.022,.0,u.y); p.x+=foot*(.02+.02*h(vec2(line,f)));             // the torn strip at the bottom
           float a=.0011; vec3 m=texture(t,p).rgb, l=texture(t,p-vec2(a,0.)).rgb, r=texture(t,p+vec2(a,0.)).rgb, s=texture(t,p-vec2(.0042,0.)).rgb, q=texture(t,p-vec2(.0075,0.)).rgb;
           float y=dot(m*.56+l*.22+r*.22,vec3(.299,.587,.114)); y+=(dot(m,vec3(.299,.587,.114))-y)*.5+(y-dot(q,vec3(.299,.587,.114)))*.045;

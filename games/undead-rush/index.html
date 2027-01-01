@@ -12,12 +12,13 @@
     <canvas id="view"></canvas>
     <div id="hurt"></div>
     <div id="hud" hidden>
-      <div id="score"><b>0</b><span></span></div>
+      <div id="score"><b>0</b><span></span><p id="cash"><span data-t="cash"></span>: <b>0</b></p></div>
       <div id="goal"><svg viewBox="0 0 24 24"><path d="M12 2 20 21l-8-4.5L4 21z" /></svg><p><b></b><span></span></p></div>
+      <div id="task" hidden><b></b><span></span><div class="bar"><i></i></div></div>
       <div id="combo"></div>
       <div id="hold"><i></i></div>
       <div id="map"><div id="paper"></div><canvas id="dots" width="200" height="200"></canvas><svg id="me" viewBox="0 0 24 24"><path d="M12 2 20 21l-8-4.5L4 21z" /></svg></div>
-      <div id="dash"><p><b id="kmh">0</b><span data-t="kmh"></span></p><div id="power" hidden><span></span><div class="bar"><i></i></div></div><div class="bar" id="hp"><i></i></div><div class="bar" id="ammo"><i></i></div></div>
+      <div id="dash"><p><b id="kmh">0</b><span data-t="kmh"></span></p><div id="power" hidden><span></span><div class="bar"><i></i></div></div><div class="bar" id="hp"><i></i></div><div class="bar" id="ammo"><i></i></div><button id="arm" aria-label="Weapon"></button></div>
       <p id="say" aria-live="polite"></p>
       <div id="touch" hidden><div><button data-k="left" aria-label="Left">‹</button><button data-k="right" aria-label="Right">›</button></div><div><button data-k="down" data-t="brake"></button><button data-k="up" data-t="gas"></button></div></div>
     </div>
@@ -32,6 +33,7 @@
       <p id="help"></p>
       <button id="lang"></button>
       <div id="opts"></div>
+      <div id="arms"></div>
       <p id="credits">Sound: <a href="https://www.wildfiregames.com/" target="_blank" rel="noopener">Wildfire Games, 0 A.D.</a>, edited, <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a></p>
     </main>
     <div id="load"><h1>UNDEAD<br />RUSH</h1><i><b></b></i></div>

@@ -5,8 +5,9 @@ import { clamp, lerp } from "../first-night/util";
 import { Shape, type Skin, type V3 } from "./shape";
 import { Solid, mix3 } from "./solid";
 
-const PAINT = 0, PAINT2 = 1, GLASS = 2, DARK = 3, BRIGHT = 4, LAMP = 5, TAIL = 6, AMBER = 7, BEACON = 8;
+const PAINT = 0, PAINT2 = 1, GLASS = 2, TAIL = 6, BEACON = 8; export const DARK = 3, BRIGHT = 4, LAMP = 5, AMBER = 7;
 const q = (kind: number, v = 1, c?: V3): Skin => ({ a: kind / 255, c: c ? [c[0] * v, c[1] * v, c[2] * v] : [v, v, v] });
+export { q as paint };
 const RUBBER = q(DARK, 0.07), BLACK = q(DARK, 0.025), PLASTIC = q(DARK, 0.11), CHROME = q(BRIGHT, 0.34), STEEL = q(BRIGHT, 0.26), LENS = q(LAMP, 1), RED = q(TAIL, 1, [1, 0.05, 0.03]), ORANGE = q(AMBER, 1, [1, 0.42, 0.04]), WHITE = q(BRIGHT, 0.62);
 export type CarId = "rat" | "old" | "tin" | "high";
 export type Ride = CarId | "hatch" | "pickup" | "police" | "taxi" | "ambulance" | "truck" | "bus";
@@ -147,8 +148,3 @@ export function carGeometry(id: Ride, wheels: boolean, hi = true): THREE.BufferG
   return s.geometry();
 }
 export function wheelGeometry(id: CarId): THREE.BufferGeometry { const s = new Shape(), d = new Solid(); wheel(d, SPECS[id], true); d.into(s); return s.geometry(); }
-export function gunGeometry(): { base: THREE.BufferGeometry; barrels: THREE.BufferGeometry } {
-  const a = new Shape(), b = new Shape(), d = new Solid(), k = q(DARK, 0.1), m = q(BRIGHT, 0.22); a.tube([0, 0, 0], [0, 0.07, 0], 0.17, 0.15, k, 16, true); a.tube([0, 0.05, 0], [0, 0.2, 0], 0.05, 0.05, m, 10);
-  d.both(() => d.box(0.11, 0.24, 0, 0.018, 0.09, 0.06, k)); d.box(0, 0.28, -0.1, 0.085, 0.075, 0.24, k, 0.02); d.box(0.2, 0.25, -0.06, 0.08, 0.1, 0.13, q(DARK, 1, [0.13, 0.15, 0.08]), 0.02); d.box(0.11, 0.34, -0.05, 0.05, 0.016, 0.05, q(BRIGHT, 0.7, [1, 0.75, 0.3])); d.both(() => d.box(0.05, 0.3, -0.4, 0.012, 0.05, 0.05, k)); d.into(a); a.tube([0, 0.28, 0.12], [0, 0.28, 0.24], 0.1, 0.1, m, 16, true);
-  for (let i = 0; i < 6; i++) { const g = (i / 6) * Math.PI * 2, x = Math.cos(g) * 0.056, y = Math.sin(g) * 0.056; b.tube([x, y, 0.2], [x, y, 0.95], 0.019, 0.019, m, 8, true); } for (const z of [0.45, 0.82]) b.tube([0, 0, z], [0, 0, z + 0.04], 0.085, 0.085, k, 16, true); return { base: a.geometry(), barrels: b.geometry() };
-}

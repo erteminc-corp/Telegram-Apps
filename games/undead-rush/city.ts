@@ -2,12 +2,13 @@
 import * as THREE from "three";
 import { rng, type Rng } from "../first-night/util";
 import * as M from "./map";
+import { decorate, fuelStation } from "./decor";
 import { CURB, HALF, MARKS, PARK, POND, ROADS, THROUGH, WALK, around, base, ground, inPark, overlap, road, roadId, solid, walk, water, type P, type Rect } from "./map";
 import { decal, earth, leaf, river, world } from "./mats";
 import { L, Shape, signSkin, type Skin, type V3 } from "./shape";
 
 export interface Emit { x: number; z: number; r: number; c: V3; dx?: number; dz?: number; w?: number; id?: number }
-export type Kind = "cone" | "barrier" | "bin" | "box" | "board" | "hydrant" | "bench" | "lamp" | "fence" | "barrel" | "news" | "shelf" | "plank";
+export type Kind = "cone" | "barrier" | "bin" | "box" | "board" | "hydrant" | "bench" | "lamp" | "fence" | "barrel" | "news" | "shelf" | "plank" | "phone" | "mail" | "bag" | "dump" | "meter" | "post" | "vend" | "cart" | "tyre" | "pump" | "grave" | "planter";
 export interface Put { kind: Kind; x: number; z: number; yaw: number; c?: V3; y?: number; light?: number }
 export interface Front { x: number; z: number; yaw: number; w: number; mesh: THREE.Mesh; wood: boolean; box: M.Box; on: boolean }
 export interface City { emits: Emit[]; puts: Put[]; parked: { x: number; z: number; yaw: number; burn?: boolean }[]; fires: { x: number; y: number; z: number; s: number }[]; fronts: Front[]; houses: { b: M.Box; mark?: number; roof?: number }[]; steam: P[]; wraps: P[] }
@@ -79,12 +80,11 @@ export function buildCity(scene: THREE.Scene): City {
 
   for (const t of THROUGH) for (const e of [-1, 1]) { let n = 3; while (n < 26 && road(...loc2(t, e * (t.hd + n))) > 0) n += 1; const q = loc2(t, e * (t.hd + n / 2)); lanes.push(rect(q[0], q[1], t.hw * 0.78, n / 2, t.yaw)); }
 
+  { const f = MARKS.find((m) => m.id === "fuel")!; for (const [u, v, a, b] of [[-3, 0, 13.5, 7.5]] as const) { const q = loc(f.x, f.z, f.yaw, u, v); lanes.push(rect(q[0], q[1], a, b, f.yaw)); } }
   // ---- landmarks first, so the ordinary houses leave room for them
   for (const m of MARKS) {
-    const s = W[ci(m.x, m.z)]!, [y, low] = level(m.x, m.z, m.hw, m.hd, m.yaw), { hw, hd } = m, q = (u: number, v: number) => loc(m.x, m.z, m.yaw, u, v), w: V3 = [1, 1, 1]; s.at(m.x, y, m.z, m.yaw); s.box(0, (low - y - 0.6) / 2, 0, hw + 0.1, (y - low + 0.6) / 2, hd + 0.1, { l: L.stone, s: 4, c: [0.75, 0.75, 0.75] });
-    if (m.id === "fuel") {
-      for (const a of [-1, 1]) for (const b of [-1, 1]) { s.box(a * 5.5, 2.3, b * 3, 0.22, 2.3, 0.22, { l: L.metal, c: [0.9, 0.3, 0.25] }); solid(...q(a * 5.5, b * 3), 0.25, 0.25, m.yaw, 5); } s.box(0, 4.9, 0, hw, 0.35, hd, { l: L.metal, s: 4, c: [1, 0.96, 0.9] }, "fblrtd"); for (const f of ["f", "b"]) s.box(0, 4.9, 0, hw + 0.02, 0.45, hd + 0.02, signSkin(20), f); for (const a of [-1, 1]) { s.box(a * 3, 4.53, 0, 0.3, 0.03, 2.2, { l: L.sign, k: 3, uv: [0.3, 0.45, 0.31, 0.46], c: [3, 3, 2.8] }, "d"); lit(...q(a * 3, 0), 15, [1, 0.95, 0.8]); s.box(a * 2.6, 0.9, 0, 0.35, 0.8, 0.5, { l: L.paint, c: [0.9, 0.25, 0.2] }); solid(...q(a * 2.6, 0), 0.4, 0.55, m.yaw, 1.8); } city.houses.push({ b: { ...rect(m.x, m.z, hw, hd, m.yaw), h: 5, on: true }, mark: m.num }); continue;
-    }
+    const s = W[ci(m.x, m.z)]!, [y, low] = level(m.x, m.z, m.hw, m.hd, m.yaw), { hw, hd } = m, q = (u: number, v: number) => loc(m.x, m.z, m.yaw, u, v), w: V3 = [1, 1, 1]; s.at(m.x, y, m.z, m.yaw); if (m.id !== "fuel") s.box(0, (low - y - 0.6) / 2, 0, hw + 0.1, (y - low + 0.6) / 2, hd + 0.1, { l: L.stone, s: 4, c: [0.75, 0.75, 0.75] });
+    if (m.id === "fuel") { fuelStation(m, { city, W: (x, z) => W[ci(x, z)]!, solid, lit, loc, rect, fits, zone, mark }); const k = loc(m.x, m.z, m.yaw, -1, 0); city.houses.push({ b: { ...rect(k[0], k[1], 7, 5.6, m.yaw), h: 5, on: true }, mark: m.num }); continue; }
     const b = solid(m.x, m.z, hw, hd, m.yaw, 30); city.houses.push({ b, mark: m.num });
     if (m.id === "police" || m.id === "hospital") {
       const pol = m.id === "police", win = pol ? L.wStone : L.wPlaster, wl = pol ? L.stone : L.concrete, t: V3 = pol ? w : [1.25, 1.24, 1.2]; for (const f of ["l", "r", "b", "f"]) s.box(0, 2.1, 0, hw, 2.1, hd, { l: f === "f" ? win : wl, k: f === "f" ? 1 : 0, s: 4, c: t, seed: 9, ...(f === "f" ? { uv: [0, 0, hw / 3, 0.5] as [number, number, number, number] } : {}) }, f); upper(s, hw, hd, 4.2, m.floors - 1, wl, win, t, { sides: true }); s.box(0, 0.15, hd + 1.5, 4.6, 0.3, 1.5, { l: L.stone, s: 3 }); for (let k = -2; k <= 2; k++) if (k) s.tube([k * 1.9, 0.4, hd + 2.3], [k * 1.9, 4.3, hd + 2.3], 0.32, 0.27, { l: L.stone, s: 3, c: [1.1, 1.08, 1] }, 8); s.box(0, 4.7, hd + 1.5, 4.9, 0.45, 1.5, { l: L.stone, s: 3, c: [1.05, 1.03, 0.98] }, "flrtd"); s.box(0, 1.9, hd + 0.05, 1.5, 1.6, 0.06, { l: L.shop, k: 2, uv: [0.38, 0.03, 0.62, 0.92] }, "f"); s.box(0, 5.75, hd + 2.9, 3.6, 0.5, 0.1, signSkin(pol ? 16 : 17, 3), "fblrt"); lit(...q(0, hd + 4), 16, pol ? [0.35, 0.6, 1.3] : [1.1, 1.05, 1]); lit(...q(-5, hd + 2), 8, pol ? [0.3, 0.5, 1.1] : [1, 0.25, 0.2]);
@@ -116,7 +116,9 @@ export function buildCity(scene: THREE.Scene): City {
   for (const q of M.RAMPS) { const s = W[ci(q.x, q.z)]!; s.at(q.x, base(q.x, q.z), q.z, q.yaw); const k: Skin = { l: L.wood, s: 2.2, c: [1.1, 1, 0.85] }, l = q.l / 2; s.quad([q.w, 0, -l], [-q.w, 0, -l], [-q.w, q.h, l], [q.w, q.h, l], k); s.quad([-q.w, -0.5, l], [q.w, -0.5, l], [q.w, q.h, l], [-q.w, q.h, l], { l: L.misc, uv: [0, 0.75, 0.5, 1] }); s.quad([-q.w, -0.5, -l], [-q.w, -0.5, l], [-q.w, q.h, l], [-q.w, 0, -l], k); s.quad([q.w, -0.5, l], [q.w, -0.5, -l], [q.w, 0, -l], [q.w, q.h, l], k); }
 
   // ---- street lamps and loose things
+  const sites: Rect[] = [];
   const clear = (x: number, z: number, rad: number) => !(rad > 2 && lanes.some((o) => overlap(rect(x, z, 1.5, 1.5, 0), o))) && !around(x, z, rad + 1).some((b) => overlap(rect(x, z, rad, rad, 0), b));
+  decorate({ city, W: (x, z) => W[ci(x, z)]!, solid, lit, loc, rect, fits, clear, zone, mark, sites });
   for (const rd of ROADS) { let n = 0; walk(rd, rd.alley ? 23 : 15.5, (x, z, yaw) => { n++; const e = n % 2 ? 1 : -1, o = (rd.w + 0.65) * e, X = x + Math.cos(yaw) * o, Z = z - Math.sin(yaw) * o, d = road(X, Z); if (d < 0.35 || !clear(X, Z, 0.25)) return; const dead = r() < 0.16, face2 = yaw - (Math.PI / 2) * e, lx = X + Math.sin(face2) * 1.5, lz = Z + Math.cos(face2) * 1.5; city.puts.push({ kind: "lamp", x: X, z: Z, yaw: face2, light: dead ? undefined : lit(lx, lz, rd.alley ? 15 : 21, x > 132 ? [1.9, 2.1, 1.9] : [2.7, 1.62, 0.72], { id: 1 }), c: dead ? [0, 0, 0] : [1, 1, 1] }); }); }
   for (let k = 0; k < 9; k++) { const a = (k / 9) * 6.283 + 0.32, X = Math.sin(a) * (M.SQUARE.r + 0.8), Z = Math.cos(a) * (M.SQUARE.r + 0.8); if (road(X, Z) < 0.3 || !clear(X, Z, 0.25)) continue; city.puts.push({ kind: "lamp", x: X, z: Z, yaw: a + Math.PI, light: lit(Math.sin(a) * (M.SQUARE.r - 0.7), Math.cos(a) * (M.SQUARE.r - 0.7), 22, [2.7, 1.62, 0.72], { id: 1 }) }); }
   for (const [x, z, yaw, burn] of [[9, 8, 2.1, 0], [-9, -7, 0.6, 1], [12, -6, 1.2, 0], [-13, 3, 2.9, 0], [4, -12, 1.9, 0], [7, 13, 0.3, 1]] as const) city.parked.push({ x, z, yaw, burn: !!burn });
@@ -129,7 +131,7 @@ export function buildCity(scene: THREE.Scene): City {
   });
   for (const p of city.parked) if (p.burn) { city.fires.push({ x: p.x, y: M.ground(p.x, p.z) + 1, z: p.z, s: 1.5 }); lit(p.x, p.z, 15, [1.7, 0.66, 0.18]); }
   for (let i = 0; i < 240; i++) { // park, yards and banks
-    const park = i < 70, x = park ? R(PARK.x0, PARK.x1) : R(-215, 215), z = park ? R(PARK.z0, PARK.z1) : R(-215, 215); if (road(x, z) < (park ? 1.4 : WALK + 0.8) || water(x, z) < 1.5 || M.inPond(x, z) || !clear(x, z, 1.3) || M.ramp(x, z) > -50 || (Math.abs(x + 58) < 5 && Math.abs(z - 122) < 14)) continue;
+    const park = i < 70, x = park ? R(PARK.x0, PARK.x1) : R(-215, 215), z = park ? R(PARK.z0, PARK.z1) : R(-215, 215); if (road(x, z) < (park ? 1.4 : WALK + 0.8) || water(x, z) < 1.5 || M.inPond(x, z) || !clear(x, z, 1.3) || M.ramp(x, z) > -50 || sites.some((o) => overlap(rect(x, z, 1, 1, 0), o)) || (Math.abs(x + 58) < 5 && Math.abs(z - 122) < 14)) continue;
     const zn = zone(x, z); if (!park && zn === "docks" && r() < 0.7) { const yaw = one([0, Math.PI / 2]) + R(-0.1, 0.1), c = one([[0.72, 0.3, 0.2], [0.25, 0.42, 0.62], [0.3, 0.5, 0.36], [0.75, 0.55, 0.2]] as V3[]), b = rect(x, z, 1.25, 3.1, yaw); if (!fits(b, WALK)) continue; const n = r() < 0.4 ? 2 : 1, s = W[ci(x, z)]!; s.at(x, ground(x, z), z, yaw); s.box(0, 1.3 * n, 0, 1.22, 1.3 * n, 3.05, { l: L.box, s: 3, c }); solid(x, z, 1.25, 3.1, yaw, 2.6 * n); continue; }
     if (!park && zn === "centre" && r() < 0.5) { city.puts.push({ kind: one(["box", "barrel", "bin"] as Kind[]), x, z, yaw: r() * 6 }); continue; }
     const s = T[ci(x, z)]!, t = W[ci(x, z)]!, y = base(x, z), h = R(3.4, 5.6), w = h * R(0.5, 0.62), a = r() * 3; t.at(x, y, z, a).tube([0, -0.2, 0], [0.1, h * 0.6, 0], 0.2, 0.1, { l: L.wood, s: 1.4, c: [0.42, 0.36, 0.32] }, 5); s.at(x, y, z, a); for (let k = 0; k < 3; k++) { s.at(x, y, z, a + (k * Math.PI) / 3); s.quad([-w, h * 0.36, 0], [w, h * 0.36, 0], [w, h * 1.28, 0], [-w, h * 1.28, 0], { l: L.leaf, uv: [0.02, 0.02, 0.98, 0.98], c: [R(0.8, 1.2), R(0.8, 1.1), 0.8] }); } solid(x, z, 0.22, 0.22, 0, 5);

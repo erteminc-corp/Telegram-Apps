@@ -14,6 +14,7 @@ button:focus-visible { outline: 3px solid var(--acid); outline-offset: 3px; }
 #score b { font-size: clamp(34px, 5vw, 58px); font-weight: 600; line-height: 1; display: block; font-variant-numeric: tabular-nums; }
 #score span { opacity: .85; }
 #combo { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); font-weight: 600; font-size: clamp(22px, 3.4vw, 40px); color: var(--rust); opacity: 0; transition: opacity .25s; white-space: nowrap; }
+#map, #big { pointer-events: auto !important; cursor: pointer; }
 #map { position: absolute; left: 0; bottom: 0; width: clamp(132px, 17vw, 210px); aspect-ratio: 1; overflow: hidden; background: #cbb795; border: 5px solid #efe7d6; border-radius: 3px; box-shadow: 0 6px 18px rgba(0, 0, 0, .55); transform: rotate(-1.4deg); }
 #paper { position: absolute; left: 50%; top: 50%; width: 0; height: 0; will-change: transform; }
 #paper canvas, #big canvas { display: block; }
@@ -58,3 +59,10 @@ h1::first-line { color: var(--rust); }
 #opts div { display: flex; width: 100%; min-width: 216px; } #opts button { flex: 1; padding: 5px 10px 6px; background: rgba(10, 11, 14, .62); border: 1px solid rgba(236, 228, 208, .32); margin-left: -1px; } #opts button:hover { background: rgba(60, 62, 66, .7); } #opts button[aria-pressed="true"] { background: var(--bone); color: #14151a; }
 @media (max-height: 460px) { #opts { top: 62px; font-size: 13px; gap: 5px 10px; } #opts div { min-width: 186px; } #opts button { padding: 4px 6px 5px; } }
 @media (max-width: 620px) { #opts { top: auto; bottom: 46px; grid-template-columns: auto; } #opts p { display: none; } }
+#task { position: absolute; right: 0; top: 26px; width: 218px; padding: 8px 12px 10px; background: rgba(8, 9, 12, .66); border-left: 4px solid #f0a818; } #task b { display: block; font-size: 20px; font-weight: 600; line-height: 1.15; } #task span { font-variant-numeric: tabular-nums; } #task i { background: #f0a818; transform-origin: left; } #task.late i { background: #ff4a2e; }
+#score #cash { font-size: 16px; } #score #cash b { display: inline; font-size: 18px; color: var(--acid); } #goal.job svg { fill: #1f9fd0; }
+#arm { pointer-events: auto; font-size: 16px; padding: 3px 0 0; text-shadow: inherit; } #big div { position: relative; } #big .over { position: absolute; inset: 0; }
+#arms { position: absolute; right: clamp(20px, 4vw, 60px); bottom: 46px; width: 322px; display: grid; gap: 5px; text-shadow: 0 1px 4px #000; } #arms h2 { font-size: 17px; font-weight: 400; } #arms div { display: grid; grid-template-columns: 1fr 104px; gap: 4px; } #arms button { background: rgba(10, 11, 14, .68); border: 1px solid rgba(236, 228, 208, .25); padding: 4px 10px 6px; font-size: 15px; text-align: left; } #arms button[data-p] { text-align: center; } #arms button:hover:not(:disabled) { background: rgba(60, 62, 66, .75); } #arms button:disabled { color: rgba(236, 228, 208, .5); cursor: default; } #arms .on button[data-a] { border-color: var(--rust); background: rgba(217, 84, 30, .42); } #arms button[data-p]:not(:disabled) { border-color: var(--acid); }
+#arms i { display: flex; gap: 3px; margin-top: 3px; } #arms u { flex: 1; height: 4px; background: rgba(236, 228, 208, .2); } #arms u.on { background: var(--acid); }
+@media (max-height: 460px) { #arms { bottom: 28px; width: 250px; gap: 2px; } #arms h2 { display: none; } #arms div { grid-template-columns: 1fr 84px; gap: 2px; } #arms button { padding: 1px 7px 3px; font-size: 12px; } #arms i { margin-top: 1px; } #task { width: 168px; padding: 5px 8px 7px; top: 14px; } #task b { font-size: 16px; } #task span { font-size: 13px; } }
+@media (max-width: 620px) { #arms { display: none; } }

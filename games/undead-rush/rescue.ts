@@ -7,6 +7,9 @@ import { MARKS, ROADS, around, inPond, road, top, walk, water } from "./map";
 
 export interface Spot { x: number; z: number; n: number; hold: number; folk: Z[] }
 const R = 4.6, SEATS = 4;
+/** A ring of light on the road with a faint column over it. */
+export const beam = (scene: THREE.Scene, c: number) => { const m = new THREE.Mesh(RING, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(c) }, a: { value: 1 } }, vertexShader: "varying float h; void main(){ h=position.y; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }", fragmentShader: "uniform vec3 c; uniform float a; varying float h; void main(){ gl_FragColor=vec4(c*(pow(1.-h,9.)*.11+smoothstep(.012,.0,h)*.6)*a,1.); }" })); m.visible = false; m.renderOrder = 8; scene.add(m); return m; };
+const RING = new THREE.CylinderGeometry(1, 1, 1, 28, 1, true).translate(0, 0.5, 0);
 export class Rescue {
   spots: Spot[] = []; evac: { x: number; z: number }; aboard = 0; saved = 0; hold = 0; private places: { x: number; z: number; yaw: number }[] = []; private posts: THREE.Mesh[]; private t = 0;
   onBoard: (n: number) => void = () => {}; onSaved: (n: number) => void = () => {};
@@ -14,7 +17,7 @@ export class Rescue {
   constructor(scene: THREE.Scene, private horde: Horde) {
     for (const rd of ROADS) if (!rd.alley) walk(rd, 11, (x, z, yaw) => { for (const e of [-1, 1]) { const o = (rd.w - 1.5) * e, X = x + Math.cos(yaw) * o, Z = z - Math.sin(yaw) * o, d = road(X, Z); if (d < -1 && d > -2.2 && water(X, Z) > 6 && !inPond(X, Z) && !around(X, Z, 3).length) this.places.push({ x: X, z: Z, yaw: yaw + (Math.PI / 2) * e }); } });
     const h = MARKS.find((m) => m.id === "hospital")!; let k = h.hd + 3; while (k < 40 && road(h.x + Math.sin(h.yaw) * k, h.z + Math.cos(h.yaw) * k) > -2.6) k += 0.5; this.evac = { x: h.x + Math.sin(h.yaw) * k, z: h.z + Math.cos(h.yaw) * k };
-    const g = new THREE.CylinderGeometry(1, 1, 1, 28, 1, true).translate(0, 0.5, 0); this.posts = [0, 1, 2, 3].map((i) => { const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(i === 3 ? 0x1f9a4a : 0xc4281a) }, a: { value: 1 } }, vertexShader: "varying float h; void main(){ h=position.y; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }", fragmentShader: "uniform vec3 c; uniform float a; varying float h; void main(){ gl_FragColor=vec4(c*(pow(1.-h,7.)*.2+smoothstep(.012,.0,h)*.6)*a,1.); }" })); m.visible = false; m.frustumCulled = true; m.renderOrder = 8; scene.add(m); return m; });
+    this.posts = [0, 1, 2, 3].map((i) => beam(scene, i === 3 ? 0x1f9a4a : 0xc4281a));
   }
   reset(x: number, z: number) { this.spots = []; this.aboard = this.saved = this.hold = 0; this.horde.folk = []; for (let i = 0; i < 3; i++) this.add(x, z); }
   clear() { this.spots = []; this.horde.folk = []; for (const p of this.posts) p.visible = false; }
