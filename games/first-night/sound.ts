@@ -31,6 +31,8 @@ interface Loop { src: AudioBufferSourceNode; gain: GainNode; lp: BiquadFilterNod
 export class Sound {
   ctx: AudioContext | null = null; private buf: Record<string, AudioBuffer> = {}; private bus!: Record<"music" | "sfx" | "amb", GainNode>; private rev!: ConvolverNode; private loops: Record<string, Loop> = {}; private noise!: Loop; private raw: Record<string, Promise<ArrayBuffer>> = {}; private last: Record<string, number> = {};
   vol = { music: 0.7, sfx: 0.9, amb: 0.8 }; private duck!: GainNode; private tick = 0; private lx = 0; private lz = 0; private yaw = 0; private voices = 0; muffled = 0; private bed!: GainNode; private motor!: GainNode; private whine!: { osc: OscillatorNode; gain: GainNode }; private lastI: Record<string, number> = {};
+  /** Another tune may take the place of the built-in music: 1 mutes the latter. */
+  hush = 0; get port(): AudioNode | null { return this.bus?.music ?? null; }
   /** Distance to the nearest wall between the listener and a point, set by the game. */
   blocked: (x: number, z: number) => boolean = () => false;
   preload() { for (const [k, u] of Object.entries(URLS)) { this.raw[k] = bin(u, `${k}.mp3`); this.raw[k]!.catch(() => {}); } }
@@ -68,7 +70,7 @@ export class Sound {
     });
     const sp = Math.abs(s.speed); to(this.whine.osc.frequency, 60 + sp * 46, 0.06); to(this.whine.gain.gain, m * clamp(sp / 16, 0, 1) * 0.012 * (0.5 + load));
     const roll = clamp(Math.abs(s.speed) / 20, 0, 1), skid = clamp((s.slip - 1.4) / 4, 0, 1); to(this.noise.gain.gain, m * (roll * roll * 0.13 * (0.5 + s.rain) + skid * 0.13)); to(this.noise.lp.frequency, 700 + roll * 3600 + skid * 1500);
-    to(L.rain?.gain.gain, Math.min(1, s.rain * 12) * 0.16 + s.rain * 0.85, 0.4); to(L.rain?.lp.frequency, shut ? 1900 : 3500 + s.rain * 9000, 0.4); to(L.heli?.gain.gain, s.heli ?? 0, 0.3); to(L.saw?.gain.gain, (s.saw ?? 0) * 0.1, 0.15); to(L.fire?.gain.gain, s.fire ?? 0, 0.3); to(L.chase?.gain.gain, chase * 0.8, 1.4); to(L.wind?.gain.gain, 0.16 + s.wind * 0.3 + roll * 0.18, 0.5); to(L.panic?.gain.gain, s.panic, 1); to(L.music?.gain.gain, (0.68 + s.danger * 0.3) * (1 - chase * 0.85), 1.2); to(L.music?.lp.frequency, 1500 + s.danger ** 1.5 * 15000, 1.2); to(this.duck.gain, 1 - this.muffled * 0.6, 0.15);
+    to(L.rain?.gain.gain, Math.min(1, s.rain * 12) * 0.16 + s.rain * 0.85, 0.4); to(L.rain?.lp.frequency, shut ? 1900 : 3500 + s.rain * 9000, 0.4); to(L.heli?.gain.gain, s.heli ?? 0, 0.3); to(L.saw?.gain.gain, (s.saw ?? 0) * 0.1, 0.15); to(L.fire?.gain.gain, s.fire ?? 0, 0.3); to(L.chase?.gain.gain, chase * 0.8, 1.4); to(L.wind?.gain.gain, 0.16 + s.wind * 0.3 + roll * 0.18, 0.5); to(L.panic?.gain.gain, s.panic, 1); to(L.music?.gain.gain, (0.68 + s.danger * 0.3) * (1 - chase * 0.85) * (1 - this.hush), this.hush ? 0.1 : 1.2); to(L.music?.lp.frequency, 1500 + s.danger ** 1.5 * 15000, 1.2); to(this.duck.gain, 1 - this.muffled * 0.6, 0.15);
   }
   /** Lets a sound start right away although the same one was just heard. */
   free(cat: Cat) { delete this.last[cat]; }
