@@ -26,6 +26,10 @@ import { Post } from "./post";
 import { LEVELS, PRESET, firstLevel, phone, soft, tight, weak, type Level } from "./quality";
 import { Halos } from "./halo";
 import { HeadShade } from "./shade";
+import { Screens, type Result } from "./screens";
+import { keep, load } from "./store";
+import { portal } from "./portal";
+import { keyName, readLayout } from "./keys";
 import { WORDS, type Lang, type Word } from "./words";
 import { Weather } from "./weather";
 import { Lights } from "./light";
@@ -37,26 +41,16 @@ import { MAP, S as PS, drawPaper } from "./paper";
 
 const $ = <T extends HTMLElement>(q: string) => document.querySelector(q) as T,
   TEST = location.hash.includes("test");
-const load = (k: string) => {
-    try {
-      return localStorage.getItem(k);
-    } catch {
-      return null;
-    }
-  },
-  keep = (k: string, v: string) => {
-    try {
-      localStorage.setItem(k, v);
-    } catch {
-      /* private window */
-    }
-  };
-let lang: Lang = (load("ur_lang") as Lang) || (/^uk/.test(navigator.language) ? "uk" : "en");
+await portal.start();
+const LANGS = Object.keys(WORDS) as Lang[];
+let lang: Lang = LANGS.find((l) => l === load("ur_lang")) ?? (/^uk/i.test(portal.locale || navigator.language) ? "uk" : "en");
 const T = (k: Word) => WORDS[lang][k];
 
 // ---- what this machine can do
 const canvas = $<HTMLCanvasElement>("#view");
-let level: Level = LEVELS.includes(load("ur_q") as Level) ? (load("ur_q") as Level) : firstLevel;
+// the player's own choice wins; without one the game may step down by itself when it runs slowly
+const asLevel = (v: string | null) => LEVELS.find((l) => l === v);
+let level: Level = asLevel(load("ur_q")) ?? asLevel(load("ur_auto")) ?? firstLevel;
 const Q = { ...PRESET[level] },
   still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const gl = new THREE.WebGLRenderer({ canvas, antialias: !soft, powerPreference: "high-performance", stencil: false });
@@ -75,7 +69,9 @@ post.vhs = (load("ur_vhs") ?? (level === "low" || still ? "0" : "1")) === "1";
 const scene = new THREE.Scene();
 scene.matrixWorldAutoUpdate = true;
 const cam = new THREE.PerspectiveCamera(60, 1, 0.3, 420);
+let fresh = 0; // pictures still to draw while the game stands still
 const size = () => {
+  fresh = 6;
   gl.setPixelRatio(scale);
   gl.setSize(innerWidth, innerHeight, false);
   cam.aspect = innerWidth / innerHeight;
@@ -114,6 +110,7 @@ async function boot() {
   fx.limit = Q.parts;
   fx.fires = city.fires;
   const setLevel = (l: Level) => {
+    fresh = 6;
     level = l;
     Object.assign(Q, PRESET[l]);
     post.x = Q.post;
@@ -185,6 +182,7 @@ async function boot() {
       loose.push(c);
     });
   }
+  const stood = loose.map((c) => ({ ...c, tint: c.tint.clone() }));
   const parkMat = carMat();
   parkMat.defines!.INST = 1;
   parkMat.uniforms.uLit!.value = 0.05;
@@ -245,9 +243,18 @@ async function boot() {
     mat.uniforms.uPaint2!.value.set(S.paint2);
     mat.uniforms.uRust!.value = S.rust;
     keep("ur_car", id);
-    const pct = (v: number) => `<dd><i style="width:${Math.round(clamp(v, 0.1, 1) * 100)}%"></i></dd>`;
     $("#car").textContent = S.name;
-    $("#specs").innerHTML = `<dt>${T("speed")}</dt>${pct((S.top - 20) / 17)}<dt>${T("grip")}</dt>${pct((S.grip - 0.9) / 0.32)}<dt>${T("armour")}</dt>${pct(S.hp / 200)}`;
+    specs();
+  };
+  /** Bars of the chosen car: what it has from the factory, and in green what was bought. */
+  const specs = () => {
+    const S = car.S,
+      pct = (v: number, more: number) => {
+        const a = clamp(v, 0.1, 1),
+          b = clamp(v + more, a, 1);
+        return `<dd><i style="width:${Math.round(a * 100)}%"></i><u style="width:${Math.round((b - a) * 100)}%"></u></dd>`;
+      };
+    $("#specs").innerHTML = `<dt>${T("speed")}</dt>${pct((S.top - 20) / 20, (S.top * lv.engine * 0.035) / 20)}<dt>${T("grip")}</dt>${pct((S.grip - 0.9) / 0.5, (S.grip * lv.tyre * 0.045) / 0.5)}<dt>${T("armour")}</dt>${pct(S.hp / 300, (S.hp * lv.plate * 0.16) / 300)}`;
   };
   // ---- weapons: 0 is not bought yet, 1 and up is the level
   let parts = Number(load("ur_parts")) || 0;
@@ -311,6 +318,7 @@ async function boot() {
         }
         sound.play("loaded", { gain: 0.6 });
         shop();
+        ($(p ? `#arms [data-p="${p}"]:not(:disabled)` : `#arms [data-a="${a}"]`) ?? $(`#arms [data-a="${p ?? a}"]`)).focus({ preventScroll: true });
       };
   };
   // a soft dark patch under every car and walker instead of real shadows
@@ -343,7 +351,7 @@ async function boot() {
     tuned = () => {
       keep("ur_fm", String(radio.at));
       keep("ur_music", radio.on ? "1" : "0");
-      knob.innerHTML = radio.on ? `<b>♪ ${radio.label}</b><span>${radio.song.title} · ${radio.song.by}</span>` : `<b>♪ ${T("off")}</b>`;
+      knob.innerHTML = radio.on ? `<b>♪ ${radio.label}<kbd>${keyName("KeyT")}</kbd></b><span>${radio.song.title} · ${radio.song.by}</span>` : `<b>♪ ${T("off")}<kbd>${keyName("KeyT")}</kbd></b>`;
       knob.setAttribute("aria-label", `${T("music")}: ${radio.on ? radio.label : T("off")}`);
     },
     dial = () => {
@@ -442,7 +450,7 @@ async function boot() {
   // ---- input
   const keys = new Set<string>(),
     inp: Keys = { steer: 0, gas: 0, brake: 0, hand: false };
-  let look = { x: 0, y: 0, on: false },
+  let look = { x: 0, y: 0, on: false, px: 0, py: 0 },
     camMode = 0;
   const MAPK: Record<string, string> = {
     KeyW: "up",
@@ -457,85 +465,175 @@ async function boot() {
   };
   addEventListener("keydown", (e) => {
     const k = MAPK[e.code];
-    if (k) {
-      keys.add(k);
+    if (portal.busy) return e.preventDefault();
+    if (e.code === "F3") {
       e.preventDefault();
-    }
-    if (e.repeat) return;
-    if (mode === "menu") {
-      if (e.code === "Enter" && document.activeElement?.tagName !== "BUTTON") begin();
-      if (k === "left") step(-1);
-      if (k === "right") step(1);
+      if (!e.repeat) stats(!showStats);
       return;
     }
-    if (e.code === "KeyR") rescue();
-    else if (e.code === "KeyM") atlas();
-    else if (e.code === "KeyQ") swap();
-    else if (e.code === "KeyE") hook();
-    else if (e.code === "KeyT") dial();
-    else if (e.code === "KeyH") sound.play("horn", { gain: 0.8 });
-    else if (e.code === "KeyC") camMode = (camMode + 1) % 3;
-    else if (e.code === "Escape") menu();
+    if (mode === "drive" || mode === "over") {
+      if (k) {
+        keys.add(k);
+        e.preventDefault();
+      }
+      touched(false);
+      if (e.repeat || mode === "over") return;
+      if (e.code === "KeyR") rescue();
+      else if (e.code === "KeyM") atlas();
+      else if (e.code === "KeyQ") swap();
+      else if (e.code === "KeyE") hook();
+      else if (e.code === "KeyT") dial();
+      else if (e.code === "KeyH") horn();
+      else if (e.code === "KeyC") camMode = (camMode + 1) % 3;
+      else if (e.code === "Escape" || e.code === "KeyP") pause();
+      return;
+    }
+    // a menu of some kind
+    if (k && k !== "hand") e.preventDefault();
+    if (e.code === "Space" && e.repeat) e.preventDefault(); // the handbrake was still held when the run ended
+    if (e.repeat && e.code !== "ArrowUp" && e.code !== "ArrowDown") return;
+    if (e.code === "Escape" || e.code === "KeyP") return back();
+    if (e.code === "Enter" && !/^(BUTTON|A|SUMMARY)$/.test(document.activeElement?.tagName ?? "")) return ui.press();
+    if (k && k !== "hand") stroll(k === "left" ? -1 : k === "right" ? 1 : 0, k === "up" ? -1 : k === "down" ? 1 : 0);
   });
   addEventListener("keyup", (e) => {
     const k = MAPK[e.code];
     if (k) keys.delete(k);
   });
-  addEventListener("blur", () => keys.clear());
+  const stroll = (dx: number, dy: number) => {
+      if (dx && mode === "menu" && !ui.panel && !document.activeElement?.closest("nav")) step(dx);
+      else ui.move(dx, dy);
+    },
+    /** One step out of wherever the player is. */
+    back = () => {
+      if (ui.panel) ui.side(null);
+      else if (mode === "pause") resume();
+      else if (mode === "end") menu(true);
+    },
+    horn = () => sound.play("horn", { gain: 0.8 });
+  addEventListener("blur", () => {
+    keys.clear();
+    if (!TEST) pause();
+  });
   addEventListener("contextmenu", (e) => e.preventDefault());
+  // phones stop the sound when a call comes in; the next touch brings it back
+  addEventListener("pointerdown", () => {
+    if (mode === "drive" && sound.ctx && sound.ctx.state !== "running") sound.suspend(false);
+  });
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button === 2 || (phone && mode === "drive")) {
+    if (e.pointerType === "touch") touched(true);
+    if (e.button === 2 || (e.pointerType === "touch" && mode === "drive")) {
       look.on = true;
+      look.px = e.clientX;
+      look.py = e.clientY;
       canvas.setPointerCapture(e.pointerId);
     }
   });
   canvas.addEventListener("pointermove", (e) => {
     if (look.on) {
-      look.x -= e.movementX * 0.005;
-      look.y = clamp(look.y + e.movementY * 0.003, -0.25, 0.7);
+      const k = finger ? 1.6 : 1;
+      look.x -= (e.clientX - look.px) * 0.005 * k;
+      look.y = clamp(look.y + (e.clientY - look.py) * 0.003 * k, -0.25, 0.7);
+      look.px = e.clientX;
+      look.py = e.clientY;
     }
   });
   for (const n of ["pointerup", "pointercancel"]) canvas.addEventListener(n, () => (look.on = false));
-  document.body.classList.toggle("touch", phone);
-  $("#touch").hidden = !phone;
+  // buttons for fingers appear with the first touch and leave with the first key
+  let finger: boolean | null = null;
+  const touched = (v: boolean) => {
+    if (finger === v) return;
+    finger = v;
+    document.body.classList.toggle("touch", v);
+    $("#touch").hidden = !v;
+  };
+  touched(portal.device ? portal.device !== "desktop" : phone);
   for (const b of document.querySelectorAll<HTMLButtonElement>("#touch button")) {
-    const k = b.dataset.k!;
+    const k = b.dataset.k!,
+      let_go = () => {
+        keys.delete(k);
+        b.classList.remove("held");
+      };
     b.addEventListener("pointerdown", (e) => {
       b.setPointerCapture(e.pointerId);
       keys.add(k);
+      b.classList.add("held");
     });
-    for (const n of ["pointerup", "pointercancel"]) b.addEventListener(n, () => keys.delete(k));
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(n, let_go);
   }
-  let padHook = false,
-    padDial = false;
+  // ---- gamepad: A handbrake, B camera, X rope, Y weapon, LB horn, RB back on the wheels, d-pad radio and map, right stick looks around
+  let held0: boolean[] = [],
+    walkT = 0,
+    pad: Gamepad | null = null,
+    padded = false;
+  const rumble = (k: number, ms: number) => {
+    if (padded) void pad?.vibrationActuator?.playEffect?.("dual-rumble", { duration: ms, strongMagnitude: clamp(k, 0, 1), weakMagnitude: clamp(k * 0.6, 0, 1) }).catch(() => {});
+  };
+  const buttons = (dt: number) => {
+    pad = navigator.getGamepads?.().find((g) => g?.connected) ?? null;
+    if (!pad) return;
+    const now = pad.buttons.map((b) => b.pressed),
+      hit = (i: number) => !!now[i] && !held0[i],
+      x = pad.axes[0] ?? 0,
+      y = pad.axes[1] ?? 0;
+    if (now.some(Boolean) || Math.abs(x) > 0.3) padded = true;
+    if (mode === "drive") {
+      if (hit(1)) camMode = (camMode + 1) % 3;
+      if (hit(2)) hook();
+      if (hit(3)) swap();
+      if (hit(4)) horn();
+      if (hit(5)) rescue();
+      if (hit(15)) dial();
+      if (hit(12) || hit(8)) atlas();
+      if (hit(9)) pause();
+      const lx = pad.axes[2] ?? 0,
+        ly = pad.axes[3] ?? 0;
+      if (Math.hypot(lx, ly) > 0.2) {
+        look.x = damp(look.x, -lx * 2.2, 7, dt);
+        look.y = damp(look.y, clamp(ly * 0.5, -0.25, 0.7), 7, dt);
+      }
+    } else if (mode !== "over" && !portal.busy) {
+      const dx = (now[15] ? 1 : 0) - (now[14] ? 1 : 0) || (Math.abs(x) > 0.6 ? Math.sign(x) : 0),
+        dy = (now[13] ? 1 : 0) - (now[12] ? 1 : 0) || (Math.abs(y) > 0.6 ? Math.sign(y) : 0);
+      if (!dx && !dy) walkT = 0;
+      else if ((walkT -= dt) <= 0) {
+        walkT = walkT < -0.5 || walkT === 0 ? 0.35 : 0.22;
+        stroll(dx, dx ? 0 : dy);
+      }
+      if (hit(0)) ui.press();
+      if (hit(1)) back();
+      if (hit(9)) {
+        if (mode === "pause") resume();
+        else ui.press();
+      }
+    }
+    held0 = now;
+  };
   const read = () => {
     const h = (k: string) => (keys.has(k) ? 1 : 0);
     inp.steer = h("left") - h("right");
     inp.gas = h("up");
     inp.brake = h("down");
     inp.hand = keys.has("hand");
-    const p = navigator.getGamepads?.().find((g) => g?.connected);
-    if (p) {
-      const x = p.axes[0] ?? 0;
-      if (Math.abs(x) > 0.14) inp.steer = -x;
-      inp.gas = Math.max(inp.gas, p.buttons[7]?.value ?? 0);
-      inp.brake = Math.max(inp.brake, p.buttons[6]?.value ?? 0);
-      inp.hand ||= !!p.buttons[0]?.pressed;
-      const b = !!p.buttons[2]?.pressed;
-      if (b && !padHook && mode === "drive") hook();
-      padHook = b;
-      const d = !!p.buttons[15]?.pressed;
-      if (d && !padDial && mode === "drive") dial();
-      padDial = d;
+    if (pad) {
+      const x = pad.axes[0] ?? 0,
+        a = Math.abs(x);
+      if (a > 0.14) inp.steer = -Math.sign(x) * Math.min(1, ((a - 0.14) / 0.8) ** 1.3);
+      inp.gas = Math.max(inp.gas, pad.buttons[7]?.value ?? 0);
+      inp.brake = Math.max(inp.brake, pad.buttons[6]?.value ?? 0);
+      inp.hand ||= !!pad.buttons[0]?.pressed;
     }
   };
 
   // ---- the run
-  let mode: "menu" | "drive" | "over" = "menu",
+  let mode: "menu" | "drive" | "over" | "pause" | "end" = "menu",
     score = 0,
     kills = 0,
     combo = 0,
     comboT = 0,
+    comboTop = 0,
+    purse = 0, // parts at the start of the run
+    banked = true,
     ammo = 100,
     wait = 0,
     shotT = 0,
@@ -547,7 +645,8 @@ async function boot() {
     spin = 0,
     slow = 1,
     seenN = 0,
-    fuseT = -1;
+    fuseT = -1,
+    overT = 0;
   let target: Z | null = null;
   const crates: { x: number; z: number; t: number }[] = [];
   const say = (t: string, s = 2.4) => {
@@ -558,6 +657,7 @@ async function boot() {
     },
     add = (n: number, x = 1) => {
       combo += x;
+      comboTop = Math.max(comboTop, combo);
       comboT = 3.2;
       score += Math.round(n * (1 + Math.min(combo, 50) * 0.1));
     };
@@ -566,19 +666,26 @@ async function boot() {
     if (news.power === "shield") d *= 0.2;
     car.hp -= d;
     hurt = Math.min(1, hurt + d * 0.05);
+    if (d > 4) rumble(d / 22, 160);
     if (car.hp <= 0 && fuseT < 0) {
       car.hp = 0;
       mode = "over";
       fuseT = 1.1;
-      const won = job.saved * 60 + Math.round(score / 60);
-      parts += won;
-      top1 = Math.max(top1, score);
-      keep("ur_parts", String(parts));
-      keep("ur_best", String(top1));
-      const fin = score,
-        got = job.saved;
-      recap = () => `${T("last")}: ${fin.toLocaleString(lang)}, ${T("saved").toLowerCase()} ${got}, +${won} ${T("cash").toLowerCase()}`;
+      $("#big").hidden = true;
+      portal.rest();
     }
+  };
+  /** Pays for the run, once. */
+  const bank = (): Result | null => {
+    if (banked) return null;
+    banked = true;
+    parts += job.saved * 60 + Math.round(score / 60);
+    const old = top1,
+      best = score > top1;
+    top1 = Math.max(top1, score);
+    keep("ur_parts", String(parts));
+    keep("ur_best", String(top1));
+    return { score, best: best && old > 0, saved: job.saved, kills, jobs: jobs.done, combo: comboTop, parts: parts - purse };
   };
   job.onBoard = (n) => {
     sound.play("horn", { gain: 0.5 });
@@ -605,16 +712,14 @@ async function boot() {
   const words = () => {
     document.documentElement.lang = lang;
     for (const e of document.querySelectorAll<HTMLElement>("[data-t]")) e.textContent = T(e.dataset.t as "kmh");
-    $("#help").textContent = T("help");
-    $("#lang").textContent = lang === "uk" ? "English" : "Українська";
+    ui.controls();
     choose(car.id);
     shop();
   };
   // ---- upgrades, paid with parts brought home from a run
   const UP = ["engine", "plate", "tyre"] as const,
     lv: Record<(typeof UP)[number], number> = { engine: 0, plate: 0, tyre: 0 };
-  let top1 = Number(load("ur_best")) || 0,
-    recap = (): string => "";
+  let top1 = Number(load("ur_best")) || 0;
   try {
     const o = JSON.parse(load("ur_up") ?? "{}") as Partial<typeof lv>;
     for (const k of UP) lv[k] = clamp(Math.floor(Number(o[k]) || 0), 0, 5);
@@ -642,8 +747,13 @@ async function boot() {
         keep("ur_up", JSON.stringify(lv));
         sound.play("loaded", { gain: 0.6 });
         shop();
+        ($(`#shop [data-u="${k}"]:not(:disabled)`) ?? $("#garage [data-close]")).focus({ preventScroll: true });
       };
-    $("#last").textContent = [recap(), top1 ? `${T("best")}: ${top1.toLocaleString(lang)}` : ""].filter(Boolean).join(" · ");
+    specs();
+    $("#last").textContent = top1 ? `${T("best")}: ${top1.toLocaleString(lang)}` : "";
+    const w = $("#purse");
+    w.textContent = parts ? parts.toLocaleString(lang) : "";
+    w.classList.toggle("can", UP.some((k) => lv[k] < 5 && price(k) <= parts) || LIST.some((k) => have[k] < TOP && (have[k] ? STEP[have[k]]! : ARMS[k].price) <= parts));
   };
   const fit = () => {
     car.hp = full();
@@ -655,35 +765,64 @@ async function boot() {
       car.place(...PODIUM);
     },
     PODIUM: [number, number, number] = [0, 46.5, 2.2];
-  const menu = () => {
+  /** The town as it was before anybody drove through it. */
+  const tidy = () => {
+    if (tied) untie();
+    shots.length = blaze.length = geyser.length = crates.length = 0;
+    things.reset();
+    lights.reset();
+    halos.reset();
+    fx.clear();
+    for (const f of city.fronts) {
+      f.on = f.box.on = true;
+      f.mesh.visible = true;
+    }
+    loose.forEach((c, i) => {
+      const { tint, ...o } = stood[i]!;
+      Object.assign(c, { roam: undefined, led: undefined, ok: undefined }, o);
+      c.tint.copy(tint);
+    });
+  };
+  const ui = new Screens(T, () => lang);
+  ui.onPanel = () => shop();
+  const menu = (garage = false) => {
+    bank();
+    portal.rest();
+    hold(false);
     mode = "menu";
-    $("#menu").hidden = false;
-    $("#hud").hidden = true;
+    jobs.clear();
+    job.clear();
+    tidy();
+    ui.go("menu", garage ? "garage" : null);
     $("#big").hidden = true;
     car.use(car.id);
     car.place(...PODIUM);
     mat.uniforms.uHurt!.value = 0;
     horde.list = [];
-    job.clear();
-    jobs.clear();
-    shots.length = 0;
     news.reset();
     weather.set("clear", 1e9);
+    $("#say").style.opacity = $("#hurt").style.opacity = "0";
     shop();
   };
   const begin = () => {
+    bank();
     void voices();
     radio.play();
+    hold(false);
+    jobs.clear();
+    tidy();
     mode = "drive";
-    $("#menu").hidden = true;
-    $("#hud").hidden = false;
-    score = kills = combo = 0;
+    ui.go(null);
+    $("#big").hidden = true;
+    score = kills = combo = comboTop = 0;
+    purse = parts;
+    banked = false;
     ammo = 100;
     wait = 0;
     fuseT = -1;
     slow = 1;
     time = 0;
-    hurt = 0;
+    hurt = shake = 0;
     horde.list = [];
     horde.rage = horde.rush = 0;
     news.reset();
@@ -693,52 +832,178 @@ async function boot() {
     car.place(-3, 30, Math.PI);
     job.reset(-3, 30);
     jobs.reset(-3, 30);
-    shots.length = 0;
-    look = { x: 0, y: 0, on: false };
+    look = { x: 0, y: 0, on: false, px: 0, py: 0 };
     camYaw = Math.PI;
     for (let i = 0; i < 16; i++) horde.make(-1 + (Math.random() - 0.5) * 20, 4 + (Math.random() - 0.5) * 22, 0);
-    crates.length = 0;
+    lesson = 0;
     say(T("start"), 4.5);
-    (document.activeElement as HTMLElement | null)?.blur();
+    portal.play();
   };
+  // ---- pause, the end of a run and the way back in
+  const hold = (v: boolean) => {
+      sound.suspend(v);
+      document.body.classList.toggle("still", v);
+    },
+    pause = () => {
+      if (mode !== "drive") return;
+      mode = "pause";
+      keys.clear();
+      look.on = false;
+      fresh = 3;
+      hold(true);
+      ui.go("pause");
+      $("#resume").focus({ preventScroll: true });
+      portal.rest();
+    },
+    resume = () => {
+      if (mode !== "pause") return;
+      mode = "drive";
+      hold(false);
+      ui.go(null);
+      portal.play();
+    },
+    finish = () => {
+      const r = bank();
+      mode = "end";
+      fresh = 3;
+      if (!r) return menu();
+      ui.result(r);
+      $("#double").hidden = !portal.rewards || !portal.on || r.parts < 1;
+      $("#double").onclick = async () => {
+        $("#double").hidden = true;
+        if (!(await show("rewarded"))) return;
+        parts += r.parts;
+        keep("ur_parts", String(parts));
+        ui.result({ ...r, parts: r.parts * 2 });
+        sound.play("loaded", { gain: 0.9 });
+        $("#again").focus({ preventScroll: true });
+      };
+      ui.go("end");
+      if (r.best) portal.happy();
+      // not at once, so that a key still held from the run does not press it
+      setTimeout(() => mode === "end" && !ui.panel && $("#again").focus({ preventScroll: true }), 450);
+    },
+    /** An ad between runs. The game waits behind a curtain, silent only once the ad really starts. */
+    show = async (kind: "midgame" | "rewarded") => {
+      if (!portal.on) return false;
+      $("#veil").hidden = false;
+      $("#veil p").textContent = T("adwait");
+      const seen = await portal.ad(kind);
+      $("#veil").hidden = true;
+      last = performance.now();
+      return seen;
+    },
+    afterAd = async (f: () => void) => {
+      if (portal.busy) return;
+      await show("midgame");
+      f();
+    };
   $("#go").onclick = begin;
+  $("#again").onclick = () => void afterAd(begin);
+  $("#home").onclick = () => menu(true);
+  $("#resume").onclick = resume;
+  $("#restart").onclick = begin;
+  $("#leave").onclick = () => menu(true);
+  $("#stop").onclick = pause;
   $("#prev").onclick = () => step(-1);
   $("#next").onclick = () => step(1);
-  $("#lang").onclick = () => {
-    lang = lang === "uk" ? "en" : "uk";
-    keep("ur_lang", lang);
-    words();
-    options();
-    tuned();
-  };
 
-  // ---- settings: one choice of three and three switches
+  // ---- settings: one choice of four and a few switches
+  let noise = load("ur_sound") !== "0";
+  const hush = () => {
+    const v = noise && !portal.silent;
+    sound.set("sfx", v ? 0.36 : 0);
+    sound.set("amb", v ? 0.42 : 0);
+    radio.mute(portal.silent);
+  };
+  portal.onSilence = hush;
   const options = () => {
-    const sw = (k: "grain" | "vhs") =>
-      `<p>${T(k)}</p><div class="sw"><button title="${T(k)}" data-s="${k}" aria-pressed="${post[k]}">${T(post[k] ? "on" : "off")}</button></div>`;
+    const sw = (k: string, w: Word, v: boolean) => `<div class="row"><p id="o-${k}">${T(w)}</p><button role="switch" data-s="${k}" aria-labelledby="o-${k}" aria-checked="${v}">${T(v ? "on" : "off")}</button></div>`,
+      set = (k: string, list: readonly string[], now: string, name: (v: string) => string) =>
+        `<div class="set">${list.map((v) => `<button data-${k}="${v}" aria-pressed="${v === now}">${name(v)}</button>`).join("")}</div>`;
     $("#opts").innerHTML =
-      `<p>${T("gfx")}</p><div>${LEVELS.map((l) => `<button data-l="${l}" aria-pressed="${l === level}">${T(l)}</button>`).join("")}</div>${sw("grain")}${sw("vhs")}<p>${T("music")}</p><div class="sw"><button title="${T("music")}" data-m="1" aria-pressed="${radio.on}">${T(radio.on ? "on" : "off")}</button></div>`;
+      `<p>${T("gfx")}</p>` +
+      set("l", LEVELS, level, (l) => T(l as Level)) +
+      sw("vhs", "vhs", post.vhs) +
+      sw("grain", "grain", post.grain) +
+      sw("music", "music", radio.on) +
+      sw("sound", "sound", noise) +
+      `<p>${T("tongue")}</p>` +
+      set("g", LANGS, lang, (l) => (l === "uk" ? "Українська" : "English"));
     for (const b of document.querySelectorAll<HTMLButtonElement>("#opts button"))
       b.onclick = () => {
-        if (b.dataset.m) {
-          void voices();
-          radio.power(!radio.on);
-          tuned();
-        }
-        const l = b.dataset.l as Level | undefined,
-          k = b.dataset.s as "grain" | "vhs" | undefined;
+        const { l, g, s: k } = b.dataset;
         if (l) {
           keep("ur_q", l);
-          setLevel(l);
-        }
-        if (k) {
+          setLevel(l as Level);
+        } else if (g) {
+          lang = g as Lang;
+          keep("ur_lang", lang);
+          words();
+          tuned();
+        } else if (k === "music") {
+          void voices().then(() => mode === "pause" && sound.suspend(true));
+          radio.power(!radio.on);
+          tuned();
+        } else if (k === "sound") {
+          noise = !noise;
+          keep("ur_sound", noise ? "1" : "0");
+          hush();
+        } else if (k === "vhs" || k === "grain") {
           post[k] = !post[k];
           keep(`ur_${k}`, post[k] ? "1" : "0");
         }
+        fresh = 6;
         options();
-        ($("#opts").querySelector(b.dataset.m ? "[data-m]" : l ? `[data-l="${l}"]` : `[data-s="${k}"]`) as HTMLElement).focus({ preventScroll: true });
+        $(l ? `#opts [data-l="${l}"]` : g ? `#opts [data-g="${g}"]` : `#opts [data-s="${k}"]`).focus({ preventScroll: true });
       };
   };
+  // ---- first lessons: one key at a time, shown until it is used, never twice
+  let lesson = 0,
+    lessonT = 0,
+    gone = 0;
+  const seen = new Set((load("ur_seen") ?? "").split(",").filter(Boolean)),
+    learn = (k: string) => {
+      seen.add(k);
+      keep("ur_seen", [...seen].join(","));
+    },
+    hint = (caps: string[], text: string) => {
+      const e = $("#hint");
+      if (!text) return e.classList.remove("on");
+      e.querySelector("span")!.innerHTML = caps.map((c) => `<kbd>${c}</kbd>`).join("");
+      e.querySelector("p")!.textContent = text;
+      e.classList.add("on");
+    },
+    teach = (dt: number) => {
+      const v = Math.hypot(car.v.x, car.v.z),
+        LESSONS: [string, () => boolean, () => boolean, string[], string[], Word][] = [
+          ["drive", () => time > 0.4, () => gone > 45, [keyName("KeyW"), keyName("KeyA"), keyName("KeyS"), keyName("KeyD")], ["RT", "LT"], "h_drive"],
+          ["hand", () => time > 14 && v > 9, () => inp.hand, [keyName("Space")], ["A"], "h_hand"],
+          ["map", () => time > 30 && !jobs.now, () => !!jobs.now || !$("#big").hidden, [keyName("KeyM")], ["View"], "h_map"],
+          ["swap", () => time > 6 && LIST.filter((k) => have[k]).length > 1, () => false, [keyName("KeyQ")], ["Y"], "h_swap"],
+        ];
+      gone += v * dt;
+      const now = LESSONS[lesson - 1];
+      if (now) {
+        lessonT -= dt;
+        if (now[2]() || lessonT < 0) {
+          // a lesson that was only looked at comes back in the next run
+          if (now[2]() || now[0] !== "drive") learn(now[0]);
+          lesson = 0;
+          lessonT = 4;
+          hint([], "");
+        }
+        return;
+      }
+      if ((lessonT -= dt) > 0) return;
+      const i = LESSONS.findIndex((l) => !seen.has(l[0]) && l[1]());
+      if (i < 0) return;
+      lesson = i + 1;
+      lessonT = i ? 7 : 20;
+      gone = 0;
+      const l = LESSONS[i]!;
+      hint(finger ? [] : padded ? l[4] : l[3], T(l[5]));
+    };
   // ---- what happens when things meet
   const fronts = new Map(city.fronts.map((f) => [f.box, f]));
   car.breakable = (b, v) => {
@@ -1374,6 +1639,7 @@ async function boot() {
   const eye = new THREE.Vector3(),
     at = new THREE.Vector3();
   let freeEye: THREE.Vector3[] | null = null;
+  let aside = 1.75;
   const view = (dt: number) => {
     if (mode === "menu") {
       const a = time * 0.16 + 0.6,
@@ -1382,7 +1648,8 @@ async function boot() {
       const r = 6.1 + tall * 0.9;
       eye.set(car.pos.x + Math.sin(a) * r, car.pos.y + 1.0 + tall * 0.4, car.pos.z + Math.cos(a) * r);
       at.set(car.pos.x, car.pos.y + 0.35 + tall * 0.25, car.pos.z);
-      const wide = cam.aspect > 1.2 ? 1.75 : 0;
+      aside = damp(aside, ui.panel ? 0.1 : 1.75, 5, dt);
+      const wide = cam.aspect > 1.2 ? aside : 0;
       at.x -= Math.cos(a) * wide * -1;
       at.z -= Math.sin(a) * wide;
       at.x = car.pos.x - Math.cos(a) * wide;
@@ -1394,7 +1661,8 @@ async function boot() {
         v = Math.hypot(car.v.x, car.v.z),
         mv = v > 4 && sp > 0 ? Math.atan2(car.v.x, car.v.z) : car.yaw,
         want = car.yaw + clamp(angDiff(mv, car.yaw), -0.7, 0.7) * 0.5;
-      camYaw += angDiff(want, camYaw) * (1 - Math.exp(-(3.4 + v * 0.06) * dt));
+      if (mode === "end") camYaw += dt * 0.12;
+      else camYaw += angDiff(want, camYaw) * (1 - Math.exp(-(3.4 + v * 0.06) * dt));
       if (!look.on && v > 3) {
         look.x = damp(look.x, 0, 2.5, dt);
         look.y = damp(look.y, 0, 2.5, dt);
@@ -1543,7 +1811,7 @@ async function boot() {
     }
     num($("#kmh"), String(Math.round(Math.hypot(car.v.x, car.v.z) * 3.6)));
     num($("#score b"), score.toLocaleString(lang));
-    num($("#score span"), `${kills} ${T("kills")} · ${T("saved")}: ${job.saved}`);
+    num($("#score span"), `${T("kills")}: ${kills} · ${T("saved")}: ${job.saved}`);
     {
       const jn = jobs.now,
         jt = jobs.target(car.pos),
@@ -1553,7 +1821,7 @@ async function boot() {
         d = Math.hypot(dx, dz);
       $("#goal svg").style.transform = `rotate(${(-angDiff(Math.atan2(dx, dz), camYaw) * 180) / Math.PI}deg)`;
       $("#goal").classList.toggle("evac", o.evac);
-      num($("#goal b"), `${Math.round(d)} m`);
+      num($("#goal b"), `${Math.round(d)} ${T("metre")}`);
       $("#goal").classList.toggle("job", !!jt);
       num($("#goal span"), jt ? title(jn!.id) : `${T(o.evac ? "bring" : "find")} · ${T("seats")} ${job.aboard}/${job.seats}`);
       {
@@ -1572,7 +1840,7 @@ async function boot() {
           const h = $("#hook"),
             on = !!(tied || near);
           h.hidden = !on;
-          if (on) num(h, `${phone ? "" : "E · "}${T(tied ? "unhook" : "hook")}`);
+          if (on) num(h, `${finger ? "" : `${padded ? "X" : keyName("KeyE")} · `}${T(tied ? "unhook" : "hook")}`);
           h.classList.toggle("on", !!tied);
         }
       }
@@ -1580,11 +1848,17 @@ async function boot() {
       $("#hold i").style.transform = `scaleX(${clamp(held, 0, 1)})`;
     }
     $("#hp i").style.transform = `scaleX(${Math.max(0, car.hp / full())})`;
+    $("#hp").classList.toggle("low", car.hp < full() * 0.3 && car.hp > 0);
     $("#ammo i").style.transform = `scaleX(${wait > 0 ? clamp(1 - wait / ARMS[arm].load, 0, 1) : ammo / 100})`;
     $("#ammo").classList.toggle("wait", wait > 0);
     const c = $("#combo");
     if (combo > 2 && comboT > 0) {
-      num(c, `×${combo}`);
+      if (c.textContent !== `×${combo}`) {
+        c.textContent = `×${combo}`;
+        c.classList.remove("up");
+        void c.offsetWidth;
+        c.classList.add("up");
+      }
       c.style.opacity = "1";
     } else c.style.opacity = "0";
     $("#hurt").style.opacity = String(Math.min(1, hurt + (car.hp < full() * 0.25 ? 0.35 : 0)));
@@ -1660,8 +1934,9 @@ async function boot() {
   const tick = (dt: number) => {
     U.uTime.value += dt;
     weather.update(dt, mode === "drive");
+    buttons(dt);
     read();
-    const dead = mode === "over";
+    const dead = mode === "over" || mode === "end";
     if (dead) {
       inp.gas = 0;
       inp.brake = 0.4;
@@ -1674,13 +1949,12 @@ async function boot() {
         car.v.y += 7;
         car.w.x += 2;
         car.w.z += 1.5;
-        setTimeout(() => {
-          if (mode !== "over") return;
-          menu();
-          mode = "menu";
-          $("#go").textContent = T("again");
-        }, 2600);
-        say(`${T("over")}: ${score.toLocaleString(lang)}`, 2.6);
+        rumble(1, 500);
+        overT = 1.9;
+      }
+      if (overT > 0 && (overT -= dt) <= 0) {
+        finish();
+        return;
       }
     } else slow = 1;
     const g = dt * slow;
@@ -1691,6 +1965,7 @@ async function boot() {
     car.update(g, inp);
     if (mode === "drive") {
       time += dt;
+      teach(dt);
       held = Math.max(job.update(dt, car.pos.x, car.pos.z, Math.hypot(car.v.x, car.v.z), fx), jobs.update(dt, car, loose, tied));
       wreck(g);
       news.update(dt, car, U.uTime.value);
@@ -1733,7 +2008,7 @@ async function boot() {
     } else if (tied) untie();
     things.update(g, car);
     horde.update(g, car, mode === "drive");
-    if (mode !== "menu") gun(g);
+    if (mode === "drive" || mode === "over") gun(g);
     else {
       aim = damp(aim, Math.sin(time * 0.5) * 0.7, 3, dt);
       turret.rotation.y = aim;
@@ -1765,7 +2040,7 @@ async function boot() {
       if (w.on && Math.random() < g * (w.slide * 16 + (soft && Math.abs(sp) > 5 ? 7 : 0)))
         fx.dust(w.x, w.y + 0.15, w.z, 0.35, soft ? 0.35 : 0.22, 1.2, soft ? 0.25 : 0.5);
     });
-    const hurtK = 1 - car.hp / car.S.hp;
+    const hurtK = clamp(1 - car.hp / full(), 0, 1);
     if (hurtK > 0.5 && Math.random() < g * 12 * hurtK) {
       tmp
         .set(0, car.S.nose - car.cy + 0.1, car.S.len * 0.7)
@@ -1844,7 +2119,10 @@ async function boot() {
       danger: clamp(near / 30, 0, 1),
       tone: car.S.roof > 2 ? 0.82 : 1,
     });
-    // ---- picture
+    paint(dt);
+  };
+  /** The picture of this moment. dt 0 draws the same moment again. */
+  const paint = (dt: number) => {
     rig.position.copy(car.pos);
     rig.quaternion.copy(car.q);
     tyres.forEach((t, i) => {
@@ -1861,7 +2139,7 @@ async function boot() {
         .multiply(quat.setFromEuler(eul.set(w.spin * e, 0, 0)));
     });
     mat.uniforms.uStop!.value = damp(mat.uniforms.uStop!.value as number, car.braking ? 1 : 0, 14, dt);
-    mat.uniforms.uHurt!.value = hurtK;
+    mat.uniforms.uHurt!.value = mode === "menu" ? 0 : clamp(1 - car.hp / full(), 0, 1);
     lampP
       .set(0, car.S.nose * 0.82 - car.cy, car.S.len - 0.5)
       .applyQuaternion(car.q)
@@ -1916,24 +2194,43 @@ async function boot() {
     shade.instanceMatrix.needsUpdate = true;
     horde.draw(frustum, eye, Q.lod, Q.far);
     lights.flush();
-    if (mode !== "menu") hud(dt);
+    if (mode === "drive" || mode === "over") hud(dt);
     gl.info.reset();
     headShade.render(scene);
     post.render(scene, cam, U.uTime.value);
   };
   // ---- pace: when frames come late the picture gets coarser, when there is room it gets sharper
-  let last = performance.now(),
+  const LEAST = 0.6;
+  let halt = false, // tests drive the clock themselves
+    gone2 = false,
+    last = performance.now(),
     acc = 0,
     cpu = 0,
     frames = 0,
     work = 0,
     good = 0;
-  const stat = $("#stat");
+  let showStats = load("ur_fps") === "1",
+    slowT = 0;
+  const stats = (v: boolean) => {
+    showStats = v;
+    keep("ur_fps", v ? "1" : "0");
+    $("#stat").hidden = !v;
+  };
+  stats(showStats);
   const loop = (now: number) => {
     requestAnimationFrame(loop);
     const real = (now - last) / 1000;
     last = now;
-    if (document.hidden) return;
+    if (document.hidden || gone2 || (TEST && halt)) return;
+    if (mode === "pause" || portal.busy) {
+      buttons(Math.min(0.05, real));
+      if (fresh > 0 && mode === "pause") {
+        fresh--;
+        paint(0);
+      }
+      acc = cpu = frames = 0;
+      return;
+    }
     const t0 = performance.now();
     tick(Math.min(0.05, Math.max(0.001, real)));
     cpu += performance.now() - t0;
@@ -1942,10 +2239,11 @@ async function boot() {
     if (acc < 0.8) return;
     const fps = frames / acc;
     work = cpu / frames;
-    stat.textContent = `${Math.round(fps)} FPS  ${work.toFixed(1)} ms  ${gl.info.render.calls} draws  ${Math.round(gl.info.render.triangles / 1000)}k tris  ${Math.round(scale * 100)}%`;
+    if (showStats)
+      $("#stat").textContent = `${Math.round(fps)} FPS  ${work.toFixed(1)} ms  ${gl.info.render.calls} draws  ${Math.round(gl.info.render.triangles / 1000)}k tris  ${Math.round(scale * 100)}%`;
     if (acc < 2) {
-      if (fps < 50 && scale > 0.55) {
-        scale = Math.max(0.55, scale * (fps < 35 ? 0.82 : 0.91));
+      if (fps < 50 && scale > LEAST) {
+        scale = Math.max(LEAST, scale * (fps < 35 ? 0.82 : 0.91));
         good = 0;
         size();
       } else if (fps > 57 && scale < sharp() && ++good > 7) {
@@ -1953,14 +2251,34 @@ async function boot() {
         scale = Math.min(sharp(), scale * 1.08);
         size();
       }
+      // as coarse as it gets and still slow: one level down, unless the player chose the level
+      slowT = fps < 42 && scale <= LEAST * 1.02 ? slowT + 1 : 0;
+      const at = LEVELS.indexOf(level);
+      if (slowT > 3 && at > 0 && !load("ur_q")) {
+        slowT = 0;
+        setLevel(LEVELS[at - 1]!);
+        keep("ur_auto", level);
+        options();
+      }
     }
     acc = cpu = frames = 0;
   };
   document.addEventListener("visibilitychange", () => {
-    sound.suspend(document.hidden);
+    if (document.hidden) pause();
+    sound.suspend(document.hidden || mode === "pause");
     radio.hold(document.hidden);
     last = performance.now();
   });
+  // the graphics driver can take the picture away; the browser usually gives it back within a moment
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    gone2 = true;
+    pause();
+    bank();
+    $("#veil").hidden = false;
+    $("#veil p").textContent = T("gone");
+  });
+  canvas.addEventListener("webglcontextrestored", () => location.reload());
   car.use(PLAYER.includes(load("ur_car") as CarId) ? (load("ur_car") as CarId) : "rat");
   words();
   options();
@@ -1970,11 +2288,15 @@ async function boot() {
   tick(0.016);
   $("#load").style.opacity = "0";
   setTimeout(() => $("#load").remove(), 500);
+  portal.loaded();
+  void readLayout().then(() => {
+    ui.controls();
+    tuned();
+  });
   sound.spatial = true;
   sound.cheap = weak;
   sound.mix = MIX;
-  sound.set("sfx", 0.36);
-  sound.set("amb", 0.42);
+  hush();
   sound.skip.add("music").add("panic").add("chase");
   sound.preload();
   if (TEST)
@@ -2014,6 +2336,13 @@ async function boot() {
         fx,
         tick,
         begin,
+        pause,
+        resume,
+        finish,
+        ui,
+        keep,
+        setLevel,
+        paint,
         choose,
         menu,
         loose,
@@ -2029,8 +2358,17 @@ async function boot() {
         },
         eye,
         at,
+        set halt(v: boolean) {
+          halt = v;
+        },
+        get mode() {
+          return mode;
+        },
         get score() {
           return score;
+        },
+        set score(v: number) {
+          score = v;
         },
         get kills() {
           return kills;

@@ -142,10 +142,18 @@ export class Lights {
   }
   /** A lamp post went down: take its light off the street. */
   off(id: number) {
-    const e = this.list[id];
-    if (!e || this.out.has(id)) return;
+    if (!this.list[id] || this.out.has(id)) return;
     this.out.add(id);
-    this.splat(e, -1);
+    this.change(id, -1);
+  }
+  /** Every lamp works again. */
+  reset() {
+    for (const id of this.out) this.change(id, 1);
+    this.out.clear();
+  }
+  private change(id: number, k: number) {
+    const e = this.list[id]!;
+    this.splat(e, k);
     const R = e.r + (e.w ?? 0);
     for (let j = this.px(e.z - R); j <= this.px(e.z + R); j++) for (let i = this.px(e.x - R); i <= this.px(e.x + R); i++) this.pack(j * N + i);
     this.dirty = true;

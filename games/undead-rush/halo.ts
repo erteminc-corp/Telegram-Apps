@@ -24,6 +24,10 @@ export class Halos {
     o.renderOrder = 8;
     scene.add(o);
   }
+  reset() {
+    for (let i = 0; i < this.a.count; i++) this.a.setW(i, 1);
+    this.a.needsUpdate = true;
+  }
   off(i: number) {
     this.a.setW(i, 0);
     this.a.needsUpdate = true;

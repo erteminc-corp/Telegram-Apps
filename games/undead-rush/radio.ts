@@ -24,7 +24,7 @@ const LOUD = 0.9;
 
 /** A car radio. Songs are streamed through <audio>, so a station costs no memory and nothing is fetched until it is tuned in. */
 export class Radio {
-  private el: HTMLAudioElement | null = null; private vol = 0; private goal = 0; private hiss: AudioBuffer | null = null; private spot = STATIONS.map(() => ({ n: 0, t: 0 })); private tuned = -1; private fails = 0; private held = false;
+  private el: HTMLAudioElement | null = null; private vol = 0; private goal = 0; private hiss: AudioBuffer | null = null; private spot = STATIONS.map(() => ({ n: 0, t: 0 })); private tuned = -1; private fails = 0; private held = false; private dumb = false;
   onSong: () => void = () => {};
   constructor(private sound: Sound, public at: number, public on: boolean) { if (!STATIONS[at]) this.at = 0; }
   get label() { const s = STATIONS[this.at]!; return `${s.fm} ${s.name}`; }
@@ -34,15 +34,17 @@ export class Radio {
   /** Must first be called from a tap or a key press. */
   play(noisy = false) {
     const want = this.on ? this.at : -1; if (want === this.tuned) return; if (this.el && this.tuned >= 0) { this.spot[this.tuned]!.t = this.el.currentTime; this.el.pause(); } this.tuned = want; if (noisy) this.crackle(); if (want < 0) return;
-    if (!this.el) { const e = (this.el = new Audio()); e.preload = "auto"; e.onended = () => { const p = this.spot[this.tuned]; if (p) { p.n++; p.t = 0; this.start(0); } }; e.onplaying = () => (this.fails = 0); e.onerror = () => { const p = this.spot[this.tuned]; if (p && ++this.fails < 3) { p.n++; p.t = 0; this.start(0); } }; }
+    if (!this.el) { const e = (this.el = new Audio()); e.muted = this.dumb; e.preload = "auto"; e.onended = () => { const p = this.spot[this.tuned]; if (p) { p.n++; p.t = 0; this.start(0); } }; e.onplaying = () => (this.fails = 0); e.onerror = () => { const p = this.spot[this.tuned]; if (p && ++this.fails < 3) { p.n++; p.t = 0; this.start(0); } }; }
     this.start(noisy ? 0.35 : 0);
   }
   private start(wait: number) { const e = this.el!, p = this.spot[this.tuned]!, from = p.t; e.src = this.song.url; if (from > 1) e.onloadedmetadata = () => { e.currentTime = from; e.onloadedmetadata = null; }; this.vol = -wait; e.volume = 0; this.goal = LOUD; if (!this.held) e.play().catch((x: Error) => { if (x.name === "NotAllowedError") this.tuned = -1; }); this.onSong(); }
   /** Every frame: fades in, and makes room for explosions. */
   update(dt: number, calm: number) { const e = this.el; if (!e || this.tuned < 0) return; this.vol = Math.min(1, this.vol + dt * 1.6); const v = Math.max(0, this.vol) * this.goal * calm; if (Math.abs(e.volume - v) > 0.01) e.volume = v; }
+  /** Silence asked for from outside: the song goes on, unheard. */
+  mute(v: boolean) { this.dumb = v; if (this.el) this.el.muted = v; }
   hold(v: boolean) { this.held = v; if (!this.el || this.tuned < 0) return; if (v) this.el.pause(); else void this.el.play().catch(() => {}); }
   private crackle() {
-    const c = this.sound.ctx, out = this.sound.port; if (!c || !out) return; if (!this.hiss) { const n = (c.sampleRate * 0.5) | 0, d = (this.hiss = c.createBuffer(1, n, c.sampleRate)).getChannelData(0); let g = 1; for (let i = 0; i < n; i++) { if (i % 900 === 0) g = 0.35 + Math.random() * 0.65; d[i] = (Math.random() * 2 - 1) * g; } }
+    const c = this.sound.ctx, out = this.sound.port; if (!c || !out || this.dumb) return; if (!this.hiss) { const n = (c.sampleRate * 0.5) | 0, d = (this.hiss = c.createBuffer(1, n, c.sampleRate)).getChannelData(0); let g = 1; for (let i = 0; i < n; i++) { if (i % 900 === 0) g = 0.35 + Math.random() * 0.65; d[i] = (Math.random() * 2 - 1) * g; } }
     const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), t = c.currentTime; s.buffer = this.hiss; f.type = "bandpass"; f.Q.value = 0.7; f.frequency.setValueAtTime(700, t); f.frequency.exponentialRampToValueAtTime(1900, t + 0.4); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.04); g.gain.setValueAtTime(0.13, t + 0.28); g.gain.linearRampToValueAtTime(0, t + 0.48); s.connect(f); f.connect(g); g.connect(out); s.onended = () => g.disconnect(); s.start(t);
   }
 }

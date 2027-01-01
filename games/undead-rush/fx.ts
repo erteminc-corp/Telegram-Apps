@@ -107,6 +107,16 @@ export class Fx {
       ...o,
     });
   }
+  /** A clean street: no smoke, no tyre marks. */
+  clear() {
+    this.bits = [];
+    this.extra = [];
+    this.last = [null, null, null, null];
+    const c = this.marks.attributes.color!,
+      a = c.array as Uint8Array;
+    for (let i = 3; i < a.length; i += 4) a[i] = 0;
+    c.needsUpdate = true;
+  }
   light(x: number, y: number, z: number, k: number, r = 1, g = 0.68, b = 0.3) {
     U.uFlash.value.set(x, y, z, k);
     U.uFlashC.value.setRGB(r, g, b);
