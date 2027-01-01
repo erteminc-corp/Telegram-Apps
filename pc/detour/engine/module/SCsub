@@ -1,0 +1,26 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_modules")
+
+env_upscaling = env_modules.Clone()
+
+module_obj = []
+env_upscaling.add_source_files(module_obj, "register_types.cpp")
+
+if env["platform"] == "windows" and env["d3d12"]:
+    # The vendor headers are fetched by engine/fetch_sdks.sh and are not part of the repository.
+    env_vendor = env_upscaling.Clone()
+    env_vendor.Prepend(
+        CPPPATH=[
+            "#modules/vendor_upscaling/thirdparty/streamline",
+            "#modules/vendor_upscaling/thirdparty/ffx",
+            "#modules/vendor_upscaling/thirdparty/xess",
+        ]
+    )
+    env_vendor.disable_warnings()
+    env_vendor.add_source_files(module_obj, "vendor_upscaling_windows.cpp")
+    env.Append(LIBS=["wintrust", "crypt32"])
+
+env.modules_sources += module_obj

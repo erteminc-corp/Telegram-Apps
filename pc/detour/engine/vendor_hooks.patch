@@ -1,0 +1,374 @@
+diff --git a/drivers/d3d12/rendering_device_driver_d3d12.cpp b/drivers/d3d12/rendering_device_driver_d3d12.cpp
+index 5afb1b7..5721a4c 100644
+--- a/drivers/d3d12/rendering_device_driver_d3d12.cpp
++++ b/drivers/d3d12/rendering_device_driver_d3d12.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include "rendering_device_driver_d3d12.h"
+ 
++#include "servers/rendering/vendor_upscaling_hooks.h"
++
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
+ #include "core/os/os.h"
+@@ -2457,7 +2459,10 @@ RDD::CommandQueueID RenderingDeviceDriverD3D12::command_queue_create(CommandQueu
+ 	ComPtr<ID3D12CommandQueue> d3d_queue;
+ 	D3D12_COMMAND_QUEUE_DESC queue_desc = {};
+ 	queue_desc.Type = (D3D12_COMMAND_LIST_TYPE)(p_cmd_queue_family.id - 1);
+-	HRESULT res = device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(d3d_queue.GetAddressOf()));
++	if (VendorUpscalingHooks::singleton && queue_desc.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
++		d3d_queue.Attach((ID3D12CommandQueue *)VendorUpscalingHooks::singleton->d3d12_create_queue(&queue_desc));
++	}
++	HRESULT res = d3d_queue ? S_OK : device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(d3d_queue.GetAddressOf()));
+ 	ERR_FAIL_COND_V(!SUCCEEDED(res), CommandQueueID());
+ 
+ 	if (p_identify_as_main_queue && D3D12Hooks::get_singleton() != nullptr) {
+@@ -2503,7 +2508,13 @@ Error RenderingDeviceDriverD3D12::command_queue_execute_and_present(CommandQueue
+ 	bool any_present_failed = false;
+ 	for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
+ 		SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
++		if (VendorUpscalingHooks::singleton) {
++			VendorUpscalingHooks::singleton->present_begin();
++		}
+ 		res = swap_chain->d3d_swap_chain->Present(swap_chain->sync_interval, swap_chain->present_flags);
++		if (VendorUpscalingHooks::singleton) {
++			VendorUpscalingHooks::singleton->present_end();
++		}
+ 		if (!SUCCEEDED(res)) {
+ 			print_verbose(vformat("D3D12: Presenting swapchain failed with error 0x%08ux.", (uint64_t)res));
+ 			any_present_failed = true;
+@@ -2675,7 +2686,55 @@ void RenderingDeviceDriverD3D12::_swap_chain_release(SwapChain *p_swap_chain) {
+ 		p_swap_chain->render_pass = RenderPassID();
+ 	}
+ 
++	const bool had_swap_chain = p_swap_chain->d3d_swap_chain != nullptr;
++	if (had_swap_chain && VendorUpscalingHooks::singleton) {
++		VendorUpscalingHooks::singleton->d3d12_swap_chain_resizing(p_swap_chain->d3d_swap_chain.Get());
++	}
+ 	p_swap_chain->d3d_swap_chain.Reset();
++	if (had_swap_chain && VendorUpscalingHooks::singleton) {
++		VendorUpscalingHooks::singleton->d3d12_swap_chain_released();
++	}
++}
++
++/*** Vendor upscaling bridge ***/
++
++void *RenderingDeviceDriverD3D12::vendor_begin(RenderingDeviceDriver *p_driver, CommandBufferID p_cmd, const TextureID *p_reads, uint32_t p_read_count, const TextureID *p_writes, uint32_t p_write_count) {
++	RenderingDeviceDriverD3D12 *self = (RenderingDeviceDriverD3D12 *)p_driver;
++	CommandBufferInfo *cmd_buf_info = (CommandBufferInfo *)p_cmd.id;
++	for (uint32_t i = 0; i < p_read_count + p_write_count; i++) {
++		TextureInfo *tex_info = (TextureInfo *)(i < p_read_count ? p_reads[i] : p_writes[i - p_read_count]).id;
++		const D3D12_RESOURCE_STATES state = i < p_read_count ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
++		const uint32_t planes = format_get_plane_count(tex_info->format);
++		// The SDKs need to know the exact state, so a wider read state is narrowed too.
++		D3D12_RESOURCE_STATES &current = tex_info->states_ptr->subresource_states[0];
++		if (i < p_read_count && current != state && (current & state)) {
++			LocalVector<D3D12_RESOURCE_BARRIER> barriers;
++			for (uint32_t p = 0; p < planes; p++) {
++				barriers.push_back(CD3DX12_RESOURCE_BARRIER::Transition(tex_info->resource, current, state, p * tex_info->desc.MipLevels * tex_info->desc.ArraySize()));
++			}
++			cmd_buf_info->cmd_list->ResourceBarrier(barriers.size(), barriers.ptr());
++			current = state;
++		} else {
++			self->_resource_transition_batch(cmd_buf_info, tex_info, 0, planes, state);
++		}
++	}
++	self->_resource_transitions_flush(cmd_buf_info);
++	return cmd_buf_info->cmd_list.Get();
++}
++
++void RenderingDeviceDriverD3D12::vendor_end(RenderingDeviceDriver *p_driver, CommandBufferID p_cmd) {
++	// The SDKs change the descriptor heaps, root signatures and pipelines, so everything is bound again.
++	CommandBufferInfo *cmd_buf_info = (CommandBufferInfo *)p_cmd.id;
++	cmd_buf_info->graphics_pso = nullptr;
++	cmd_buf_info->graphics_root_signature_crc = 0;
++	cmd_buf_info->compute_pso = nullptr;
++	cmd_buf_info->compute_root_signature_crc = 0;
++	cmd_buf_info->pending_dyn_params = true;
++	cmd_buf_info->descriptor_heaps_set = false;
++}
++
++void *RenderingDeviceDriverD3D12::vendor_resource(TextureID p_texture) {
++	return ((TextureInfo *)p_texture.id)->resource;
+ }
+ 
+ void RenderingDeviceDriverD3D12::_swap_chain_release_buffers(SwapChain *p_swap_chain) {
+@@ -2772,6 +2831,12 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
+ 			break;
+ 	}
+ 
++	const bool vendor_swap_chain = VendorUpscalingHooks::singleton && VendorUpscalingHooks::singleton->d3d12_owns_swap_chain();
++	if (vendor_swap_chain && is_tearing_supported) {
++		// Constant flags let V-Sync change without creating the swap chain again.
++		creation_flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
++	}
++
+ 	RDD::DataFormat new_data_format;
+ 	RDD::ColorSpace new_color_space;
+ 	_determine_swap_chain_format(swap_chain, new_data_format, new_color_space);
+@@ -2784,7 +2849,7 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
+ 	swap_chain->data_format = new_data_format;
+ 
+ #ifdef DCOMP_ENABLED
+-	bool create_for_composition = OS::get_singleton()->is_layered_allowed();
++	bool create_for_composition = OS::get_singleton()->is_layered_allowed() && !vendor_swap_chain;
+ #else
+ 	if (OS::get_singleton()->is_layered_allowed()) {
+ 		WARN_PRINT_ONCE("Window transparency is not supported without DirectComposition on D3D12.");
+@@ -2795,6 +2860,9 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
+ 	DXGI_SWAP_CHAIN_DESC1 swap_chain_desc = {};
+ 	if (swap_chain->d3d_swap_chain != nullptr) {
+ 		_swap_chain_release_buffers(swap_chain);
++		if (VendorUpscalingHooks::singleton) {
++			VendorUpscalingHooks::singleton->d3d12_swap_chain_resizing(swap_chain->d3d_swap_chain.Get());
++		}
+ 		res = swap_chain->d3d_swap_chain->ResizeBuffers(p_desired_framebuffer_count, surface->width, surface->height, DXGI_FORMAT_UNKNOWN, creation_flags);
+ 		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_UNAVAILABLE);
+ 	} else {
+@@ -2820,7 +2888,12 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue,
+ 		swap_chain_desc.Height = surface->height;
+ 
+ 		ComPtr<IDXGISwapChain1> swap_chain_1;
+-		if (create_for_composition) {
++		if (vendor_swap_chain) {
++			swap_chain_1.Attach((IDXGISwapChain1 *)VendorUpscalingHooks::singleton->d3d12_create_swap_chain(context_driver->dxgi_factory_get(), command_queue->d3d_queue.Get(), surface->hwnd, &swap_chain_desc));
++		}
++		if (swap_chain_1) {
++			res = S_OK;
++		} else if (create_for_composition) {
+ 			res = context_driver->dxgi_factory_get()->CreateSwapChainForComposition(command_queue->d3d_queue.Get(), &swap_chain_desc, nullptr, swap_chain_1.GetAddressOf());
+ 			if (!SUCCEEDED(res)) {
+ 				WARN_PRINT_ONCE("Window transparency is not supported without DirectComposition on D3D12.");
+@@ -5945,6 +6018,10 @@ RenderingDeviceDriverD3D12::RenderingDeviceDriverD3D12(RenderingContextDriverD3D
+ }
+ 
+ RenderingDeviceDriverD3D12::~RenderingDeviceDriverD3D12() {
++	if (VendorUpscalingHooks::singleton) {
++		VendorUpscalingHooks::singleton->d3d12_device_destroying();
++	}
++
+ 	rtv_descriptor_heap_pool.free(null_rtv_alloc);
+ 
+ 	for (FrameInfo &f : frames) {
+@@ -6013,6 +6090,11 @@ Error RenderingDeviceDriverD3D12::_initialize_device() {
+ 		adapter = desired_adapter;
+ 	}
+ 
++	if (VendorUpscalingHooks::singleton) {
++		VendorUpscalingHooks::singleton->bridge = { vendor_begin, vendor_end, vendor_resource };
++		VendorUpscalingHooks::singleton->d3d12_adapter_selected(adapter.Get());
++	}
++
+ 	ID3D12DeviceFactory *device_factory = context_driver->device_factory_get();
+ 	if (device_factory != nullptr) {
+ 		res = device_factory->CreateDevice(adapter.Get(), requested_feature_level, IID_PPV_ARGS(device.GetAddressOf()));
+@@ -6028,6 +6110,10 @@ Error RenderingDeviceDriverD3D12::_initialize_device() {
+ 		D3D12Hooks::get_singleton()->set_device(device.Get());
+ 	}
+ 
++	if (VendorUpscalingHooks::singleton) {
++		VendorUpscalingHooks::singleton->d3d12_device_created(device.Get());
++	}
++
+ 	if (context_driver->use_validation_layers()) {
+ 		ComPtr<ID3D12InfoQueue> info_queue;
+ 		res = device.As(&info_queue);
+@@ -6216,7 +6302,8 @@ Error RenderingDeviceDriverD3D12::_check_capabilities() {
+ 	res = device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &options12, sizeof(options12));
+ 	if (SUCCEEDED(res)) {
+ 		format_capabilities.relaxed_casting_supported = options12.RelaxedFormatCastingSupported;
+-		barrier_capabilities.enhanced_barriers_supported = options12.EnhancedBarriersSupported;
++		// The vendor SDKs track legacy resource states only.
++		barrier_capabilities.enhanced_barriers_supported = options12.EnhancedBarriersSupported && VendorUpscalingHooks::singleton == nullptr;
+ 	}
+ 
+ 	D3D12_FEATURE_DATA_D3D12_OPTIONS19 options19 = {};
+diff --git a/drivers/d3d12/rendering_device_driver_d3d12.h b/drivers/d3d12/rendering_device_driver_d3d12.h
+index 14b3c41..7ebe9dd 100644
+--- a/drivers/d3d12/rendering_device_driver_d3d12.h
++++ b/drivers/d3d12/rendering_device_driver_d3d12.h
+@@ -513,6 +513,12 @@ private:
+ 		CPUDescriptorHeapPool::Allocation dsv_alloc;
+ 	};
+ 
++public:
++	// Bridge for the vendor upscalers (DLSS, FSR, XeSS).
++	static void *vendor_begin(RenderingDeviceDriver *p_driver, CommandBufferID p_cmd, const TextureID *p_reads, uint32_t p_read_count, const TextureID *p_writes, uint32_t p_write_count);
++	static void vendor_end(RenderingDeviceDriver *p_driver, CommandBufferID p_cmd);
++	static void *vendor_resource(TextureID p_texture);
++
+ public:
+ 	virtual CommandBufferID command_buffer_create(CommandPoolID p_cmd_pool) override final;
+ 	virtual bool command_buffer_begin(CommandBufferID p_cmd_buffer) override final;
+diff --git a/main/main.cpp b/main/main.cpp
+index 2fc62fd..b3a0047 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include "main.h"
+ 
++#include "servers/rendering/vendor_upscaling_hooks.h"
++
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
+ #include "core/core_globals.h"
+@@ -4920,6 +4922,9 @@ static uint64_t navigation_process_max = 0;
+ // to be set explicitly here (defaults to EXIT_SUCCESS).
+ bool Main::iteration() {
+ 	GodotProfileZone("Main::iteration");
++	if (VendorUpscalingHooks::singleton) {
++		VendorUpscalingHooks::singleton->frame_begin();
++	}
+ 	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
+ 	iterating++;
+ 
+@@ -5078,6 +5083,9 @@ bool Main::iteration() {
+ 
+ 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
+ 	const bool has_pending_resources_for_processing = RD::get_singleton() && RD::get_singleton()->has_pending_resources_for_processing();
++	if (VendorUpscalingHooks::singleton) {
++		VendorUpscalingHooks::singleton->simulation_end();
++	}
+ 	bool wants_present = (DisplayServer::get_singleton()->can_any_window_draw() ||
+ 								 DisplayServer::get_singleton()->has_additional_outputs()) &&
+ 			RenderingServer::get_singleton()->is_render_loop_enabled();
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+index 370d3b6..4cadcbd 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include "render_forward_clustered.h"
+ 
++#include "servers/rendering/vendor_upscaling_hooks.h"
++
+ #include "core/config/project_settings.h"
+ #include "servers/rendering/renderer_rd/environment/fog.h"
+ #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+@@ -2227,7 +2229,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 		RD::get_singleton()->draw_command_end_label();
+ 
+ 		if (using_motion_pass) {
+-			if (scale_type == SCALE_MFX) {
++			if (scale_type == SCALE_MFX || (VendorUpscalingHooks::singleton && VendorUpscalingHooks::singleton->is_upscaler_active())) {
+ 				motion_vectors_store->process(rb,
+ 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
+ 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
+@@ -2501,7 +2503,31 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 				const Transform3D &cur_transform = p_render_data->scene_data->cam_transform;
+ 				params.reprojection = (correction * prev_proj) * prev_transform.affine_inverse() * cur_transform * (correction * cur_proj).inverse();
+ 
+-				fsr2_effect->upscale(params);
++				bool vendor_upscaled = false;
++				if (VendorUpscalingHooks::singleton && VendorUpscalingHooks::singleton->is_upscaler_active() && rb->get_view_count() == 1) {
++					VendorUpscalingHooks::FrameInputs inputs;
++					inputs.color = params.color;
++					inputs.depth = params.depth;
++					inputs.velocity = params.velocity;
++					inputs.output = params.output;
++					inputs.render_size = rb->get_internal_size();
++					inputs.output_size = rb->get_target_size();
++					inputs.jitter = jitter;
++					inputs.z_near = params.z_near;
++					inputs.z_far = params.z_far;
++					inputs.fovy = Math::deg_to_rad(fovy);
++					inputs.aspect = aspect;
++					inputs.delta = params.delta_time;
++					inputs.sharpness = params.sharpness;
++					inputs.projection = cur_proj;
++					inputs.prev_projection = prev_proj;
++					inputs.camera = cur_transform;
++					inputs.prev_camera = prev_transform;
++					vendor_upscaled = VendorUpscalingHooks::singleton->upscale(inputs);
++				}
++				if (!vendor_upscaled) {
++					fsr2_effect->upscale(params);
++				}
+ 			}
+ 
+ 			RD::get_singleton()->draw_command_end_label();
+@@ -5239,8 +5265,8 @@ RenderForwardClustered::RenderForwardClustered() {
+ 	taa = memnew(RendererRD::TAA);
+ 	fsr2_effect = memnew(RendererRD::FSR2Effect);
+ 	ss_effects = memnew(RendererRD::SSEffects);
+-#ifdef METAL_MFXTEMPORAL_ENABLED
+ 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
++#ifdef METAL_MFXTEMPORAL_ENABLED
+ 	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
+ #endif
+ }
+@@ -5261,16 +5287,16 @@ RenderForwardClustered::~RenderForwardClustered() {
+ 		fsr2_effect = nullptr;
+ 	}
+ 
++	if (motion_vectors_store) {
++		memdelete(motion_vectors_store);
++		motion_vectors_store = nullptr;
++	}
++
+ #ifdef METAL_MFXTEMPORAL_ENABLED
+ 	if (mfx_temporal_effect) {
+ 		memdelete(mfx_temporal_effect);
+ 		mfx_temporal_effect = nullptr;
+ 	}
+-
+-	if (motion_vectors_store) {
+-		memdelete(motion_vectors_store);
+-		motion_vectors_store = nullptr;
+-	}
+ #endif
+ 
+ 	RD::get_singleton()->free_rid(shadow_sampler);
+diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
+index 8098fea..8945365 100644
+--- a/servers/rendering/renderer_viewport.cpp
++++ b/servers/rendering/renderer_viewport.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include "renderer_viewport.h"
+ 
++#include "servers/rendering/vendor_upscaling_hooks.h"
++
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
+ #include "core/math/transform_interpolator.h"
+@@ -405,6 +407,9 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
+ 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
+ 		}
+ 		_draw_3d(p_viewport);
++		if (VendorUpscalingHooks::singleton && p_viewport->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID) {
++			VendorUpscalingHooks::singleton->scene_finished(RSG::texture_storage->render_target_get_texture(p_viewport->render_target), p_viewport->size);
++		}
+ 	}
+ 
+ 	if (can_draw_2d) {
+diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
+index 7574038..8ec0923 100644
+--- a/servers/rendering/rendering_device.cpp
++++ b/servers/rendering/rendering_device.cpp
+@@ -8711,6 +8711,12 @@ void RenderingDevice::capture_timestamp(const String &p_name) {
+ 	frames[frame].timestamp_count++;
+ }
+ 
++RDD::TextureID RenderingDevice::vendor_get_texture_id(RID p_texture) {
++	Texture *tex = texture_owner.get_or_null(p_texture);
++	ERR_FAIL_NULL_V(tex, RDD::TextureID());
++	return tex->driver_id;
++}
++
+ uint64_t RenderingDevice::get_driver_resource(DriverResource p_resource, RID p_rid, uint64_t p_index) {
+ 	ERR_RENDER_THREAD_GUARD_V(0);
+ 
+diff --git a/servers/rendering/rendering_device.h b/servers/rendering/rendering_device.h
+index 38c4b14..ee090f4 100644
+--- a/servers/rendering/rendering_device.h
++++ b/servers/rendering/rendering_device.h
+@@ -1954,6 +1954,7 @@ public:
+ 
+ 	bool is_composite_alpha_supported() const;
+ 
++	RDD::TextureID vendor_get_texture_id(RID p_texture);
+ 	uint64_t get_driver_resource(DriverResource p_resource, RID p_rid = RID(), uint64_t p_index = 0);
+ 
+ 	String get_driver_and_device_memory_report() const;
