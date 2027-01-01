@@ -1,8 +1,8 @@
 // Paints the light of every lamp, sign and fire into one picture of the city, with the houses casting shadows.
 import * as THREE from "three";
-import { HALF, boxes } from "./map";
-import { U } from "./mats";
-import type { Emit } from "./city";
+import type { City, Emit } from "./city";
+import { HALF, MARKS, base, boxes } from "./map";
+import { MOON_0, MOON_H, U } from "./mats";
 
 const N = 1024,
   K = N / (HALF * 2);
@@ -16,7 +16,9 @@ export class Lights {
   private db = new Uint8Array(N * N * 4);
   private out = new Set<number>();
   private dirty = false;
-  constructor(private list: Emit[]) {
+  private list: City["emits"];
+  constructor(city: City) {
+    const list = (this.list = city.emits);
     for (const q of boxes) {
       if (q.h < 3) continue;
       const ex = Math.abs(q.c) * q.hw + Math.abs(q.s) * q.hd,
@@ -49,6 +51,7 @@ export class Lights {
       }
     for (let i = 0; i < bl.length; i++) this.da[i * 4 + 3] = 255 * (1 - Math.min(0.85, bl[i]! * 1.5));
     for (let i = 0; i < N * N; i++) this.pack(i);
+    this.moon(city);
     const tex = (d: Uint8Array, mip: boolean) => {
       const q = new THREE.DataTexture(d as Uint8Array<ArrayBuffer>, N, N, THREE.RGBAFormat);
       q.magFilter = THREE.LinearFilter;
@@ -66,7 +69,32 @@ export class Lights {
       this.da[i * 4 + c] = Math.min(255, 255 * Math.sqrt(Math.max(0, this.sum[i * 3 + c]!) / 3.2));
       this.db[i * 4 + c] = Math.min(255, 255 * Math.sqrt(Math.max(0, this.em[i * 3 + c]!) / 3));
     }
-    this.db[i * 4 + 3] = 255;
+  }
+  /** How high the shadows of the houses and trees reach at every spot, for a moon that never moves. One walk over the map. */
+  private moon(city: City) {
+    const H = new Float32Array(N * N).fill(-99),
+      put = (b: { x: number; z: number; hw: number; hd: number; c: number; s: number }, y: number, round = false) => {
+        const ex = Math.abs(b.c) * b.hw + Math.abs(b.s) * b.hd,
+          ez = Math.abs(b.s) * b.hw + Math.abs(b.c) * b.hd;
+        for (let j = this.px(b.z - ez); j <= this.px(b.z + ez); j++)
+          for (let i = this.px(b.x - ex); i <= this.px(b.x + ex); i++) {
+            const dx = (i + 0.5) / K - HALF - b.x,
+              dz = (j + 0.5) / K - HALF - b.z,
+              u = (dx * b.c - dz * b.s) / b.hw,
+              v = (dx * b.s + dz * b.c) / b.hd;
+            if (round ? u * u + v * v < 1 : Math.abs(u) < 1 && Math.abs(v) < 1) H[j * N + i] = Math.max(H[j * N + i]!, y);
+          }
+      };
+    for (const { b, mark, roof } of city.houses) put(b, roof ?? base(b.x, b.z) + (mark && mark > 0 ? 4.2 + (MARKS.find((m) => m.num === mark)!.floors - 1) * 3.3 : 8.5));
+    for (const b of boxes) if (b.hw < 0.3 && b.hd < 0.3 && b.h === 5) put({ ...b, hw: 2, hd: 2 }, base(b.x, b.z) + 5.2, true); // trees
+    const sx = 0.45 / 0.66, fall = ((Math.hypot(1, sx) / K) * 0.6) / Math.hypot(0.45, 0.66);
+    for (let j = N - 2; j >= 0; j--)
+      for (let i = 0; i < N; i++) {
+        const f = Math.max(0, i - sx), a = Math.floor(f), t = f - a, o = (j + 1) * N + a,
+          h = H[o]! * (1 - t) + H[Math.min(o + 1, (j + 2) * N - 1)]! * t - fall;
+        if (h > H[j * N + i]!) H[j * N + i] = h;
+      }
+    for (let i = 0; i < N * N; i++) this.db[i * 4 + 3] = Math.max(0, Math.min(255, ((H[i]! + MOON_0) / MOON_H) * 255));
   }
   private splat(e: Emit, k: number) {
     const w = e.w ?? 0,

@@ -30,7 +30,7 @@ const NB = 17,
     number,
   ];
 const PARENT = [-1, PEL, SPI, CHE, NEC, CHE, UAL, LAL, CHE, UAR, LAR, PEL, THL, CAL, PEL, THR, CAR_],
-  CLIPS = ["walkA", "walkB", "walkC", "run", "attack", "idle", "crawl", "fly", "downA", "downB", "wave", "scream"] as const,
+  CLIPS = ["walkA", "walkB", "walkC", "run", "attack", "idle", "crawl", "fly", "downA", "downB", "wave", "scream", "hero"] as const,
   FR = 32;
 type Clip = (typeof CLIPS)[number];
 const clipId = (c: Clip) => CLIPS.indexOf(c);
@@ -117,6 +117,18 @@ function pose(c: Clip, p: number): { e: number[]; hip: number; lean: number } {
     S(LAR, -0.35, 0, -s2 * 0.25);
     S(HEA, -0.08, s * 0.1);
     hip = -0.02 + Math.abs(s) * 0.03;
+  } else if (c === "hero") {
+    S(THL, -0.3, 0, 0.1);
+    S(CAL, 0.35);
+    S(THR, 0.14, 0, -0.1);
+    S(CAR_, 0.04);
+    S(SPI, -0.04, 0.12);
+    S(CHE, -0.08, 0.1);
+    S(HEA, -0.18, 0.15);
+    S(UAR, -2.9, 0, -0.16);
+    S(LAR, -0.12);
+    S(UAL, 0.1, 0, 0.18);
+    S(LAL, -0.5);
   } else if (c === "scream") {
     const q = Math.sin(a * 6) * 0.05;
     S(THL, -0.15, 0, 0.1);
@@ -232,6 +244,39 @@ function bake(list: Meta[]): THREE.DataTexture {
   const t = new THREE.DataTexture(d, W, H, THREE.RGBAFormat, THREE.FloatType);
   t.needsUpdate = true;
   return t;
+}
+/** A body frozen in one pose, for the statue on the square. */
+export function figure(buf: ArrayBuffer, b: number, clip: Clip): { p: number[]; n: number[]; i: Uint16Array } {
+  const c = Object.values(meta.chars)[b]! as unknown as Meta & { pos: number; nor: number; nv: number; ni: number; si: number; sw: number; idx: number },
+    d = bake([c]).image.data as Float32Array,
+    row = clipId(clip) * FR * NB * 12,
+    q = new Int16Array(buf, c.pos, c.nv * 3),
+    nq = new Int8Array(buf, c.nor, c.nv * 4),
+    bi = new Uint8Array(buf, c.si, c.nv * 4),
+    bw = new Uint8Array(buf, c.sw, c.nv * 4),
+    p: number[] = [],
+    n: number[] = [];
+  let low = 9;
+  for (let v = 0; v < c.nv; v++) {
+    const x = q[v * 3]! / 16000, y = q[v * 3 + 1]! / 16000, z = q[v * 3 + 2]! / 16000, a = nq[v * 4]!, e = nq[v * 4 + 1]!, g = nq[v * 4 + 2]!, o = [0, 0, 0], m = [0, 0, 0];
+    let w = 0;
+    for (let k = 0; k < 3; k++) {
+      const t = bw[v * 4 + k]!, r = row + bi[v * 4 + k]! * 12;
+      if (!t) continue;
+      w += t;
+      for (let j = 0; j < 3; j++) {
+        const h = r + j * 4;
+        o[j]! += (d[h]! * x + d[h + 1]! * y + d[h + 2]! * z + d[h + 3]!) * t;
+        m[j]! += (d[h]! * a + d[h + 1]! * e + d[h + 2]! * g) * t;
+      }
+    }
+    const l = Math.hypot(m[0]!, m[1]!, m[2]!) || 1;
+    low = Math.min(low, o[1]! / w);
+    p.push(o[0]! / w, o[1]! / w, o[2]! / w);
+    n.push(m[0]! / l, m[1]! / l, m[2]! / l);
+  }
+  for (let k = 1; k < p.length; k += 3) p[k]! -= low;
+  return { p, n, i: new Uint16Array(buf, c.idx, c.ni) };
 }
 export interface Z {
   body: number;

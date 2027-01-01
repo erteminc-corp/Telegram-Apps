@@ -1,7 +1,12 @@
-// One look for everything: light is painted into a map of the city once, so the picture needs no lamps, no shadow maps
-// and no passes over the finished frame. Cost per pixel: two to four texture reads.
+// One look for everything: light is painted into a map of the city once, so the plain picture needs no lamps, no shadow
+// maps and no passes over the finished frame. Cost per pixel on the low level: two to four texture reads.
+// Better machines switch more on with looks(): moon shadows, shadows from the head lamps, relief, mirrors in the wet.
 import * as THREE from "three";
 import { HALF } from "./map";
+
+/** Scale of the moon shadow heights kept in the alpha of uEmit: 0 is MOON_0 metres below zero, 255 is MOON_H above that. */
+export const MOON_H = 45,
+  MOON_0 = 10;
 
 export const U = {
   uLight: { value: null as THREE.Texture | null },
@@ -24,6 +29,11 @@ export const U = {
   uGloom: { value: 0 },
   uRain: { value: 0 },
   uBolt: { value: 0 },
+  uShad: { value: null as THREE.Texture | null },
+  uShadM: { value: new THREE.Matrix4() },
+  uHist: { value: null as THREE.Texture | null },
+  uHistM: { value: new THREE.Matrix4() },
+  uHistOn: { value: 0 },
 };
 export const LIGHT = /* glsl */ `
 precision highp float; precision highp sampler2DArray;
@@ -33,14 +43,53 @@ uniform sampler2D uLight,uEmit; uniform sampler2DArray uTex; uniform vec3 uEye,u
 #endif
 const float SPAN=${(HALF * 2).toFixed(1)};
 vec4 lamps(vec2 p){ vec4 t=texture(uLight,p/SPAN+.5); t.rgb*=t.rgb*3.2; return t; }
+#ifdef MOON
+// alpha of uEmit: how high above this spot the shadow of the houses reaches
+float moonlit(vec3 p,vec3 n){ return smoothstep(-.8,.5,p.y-texture(uEmit,(p.xz+n.xz*1.1)/SPAN+.5).a*${MOON_H.toFixed(1)}+${MOON_0.toFixed(1)}); }
+#endif
+#ifdef SHADE
+uniform highp sampler2DShadow uShad; uniform mat4 uShadM;
+/** 1 where the head lamps reach, 0 behind something. Outside of the shadow picture everything is lit. */
+float headShade(vec3 p,vec3 n){ vec4 q=uShadM*vec4(p+n*(.05+.003*distance(p,uLamp)),1.); if(q.w<.5) return 1.; vec3 s=q.xyz/q.w; if(max(abs(s.x),abs(s.y))>.99||s.z>1.) return 1.; s=s*.5+.5; vec2 t=SHADE;
+#ifdef SOFT
+  float k=0.; for(int i=-1;i<2;i++) for(int j=-1;j<2;j++) k+=texture(uShad,vec3(s.xy+vec2(i,j)*t*1.25,s.z)); k/=9.;
+#else
+  float k=(texture(uShad,vec3(s.xy+t*vec2(-.6,-.6),s.z))+texture(uShad,vec3(s.xy+t*vec2(.6,-.6),s.z))+texture(uShad,vec3(s.xy+t*vec2(-.6,.6),s.z))+texture(uShad,vec3(s.xy+t*vec2(.6,.6),s.z)))*.25;
+#endif
+  return k; }
+#endif
+#ifdef BUMP
+/** Relief from the picture itself: light parts stand out. h: brightness here, k: depth in metres. */
+vec3 relief(vec3 n,vec3 p,vec2 uv,float layer,float h,float k){ k*=smoothstep(38.,10.,distance(p,uEye)); vec3 px=dFdx(p),py=dFdy(p); vec2 ux=dFdx(uv),uy=dFdy(uv); const vec3 W=vec3(.33);
+  float hx=dot(texture(uTex,vec3(uv+ux,layer)).rgb,W)-h, hy=dot(texture(uTex,vec3(uv+uy,layer)).rgb,W)-h; vec3 a=cross(py,n),b=cross(n,px); float det=dot(px,a); return normalize(abs(det)*n-k*sign(det)*(hx*a+hy*b)+n*1e-9); }
+#endif
+#ifdef MIRROR
+uniform sampler2D uHist; uniform mat4 uHistM; uniform float uHistOn;
+float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
+/** Looks for what a ray from the ground meets in the last frame. Alpha says how sure the answer is. */
+vec4 mirror(vec3 p,vec3 r){ if(uHistOn<.5) return vec4(0.); float st=.30,t=.15+st*ign(gl_FragCoord.xy+fract(uTime)*17.),was=0.; 
+  for(int i=0;i<20;i++){ vec4 c=uHistM*vec4(p+r*t,1.); if(c.w<.4) break; vec2 s=c.xy/c.w*.5+.5; if(s.x<0.||s.x>1.||s.y<0.||s.y>1.) break; float d=c.w-textureLod(uHist,s,0.).a;
+    if(d>0.&&d<st*1.3+.35){ float a=was,b=t; for(int j=0;j<4;j++){ float m=(a+b)*.5; c=uHistM*vec4(p+r*m,1.); s=c.xy/c.w*.5+.5; if(c.w>textureLod(uHist,s,0.).a) b=m; else a=m; }
+      vec3 o=textureLod(uHist,s,0.).rgb; o=pow(o,vec3(2.2)); o*=.55+.9*o; vec2 e=smoothstep(vec2(0.),vec2(.07,.10),s)*smoothstep(vec2(0.),vec2(.07,.02),1.-s); return vec4(o,e.x*e.y*smoothstep(60.,25.,t)); }
+    was=t; t+=st; st*=1.21; } return vec4(0.); }
+#endif
 // g: height above the street
 vec3 shine(vec3 p,vec3 n,float g){
   vec4 m=lamps(p.xz+n.xz*1.3); float up=exp(-max(0.,g-3.2)*.23);
   vec3 l=m.rgb*up*(.62+.38*max(n.y,0.)+.22*max(-n.y,0.));
-  l+=vec3(.115,.135,.185)*(.62+.38*n.y)*mix(.45,1.,m.a)*(.8+.2*smoothstep(0.,14.,g)); l+=vec3(.15,.185,.25)*max(0.,dot(n,vec3(-.45,.6,.66)))*mix(.5,1.,m.a)*(1.-.45*uGloom); l+=uBolt*vec3(.50,.58,.80)*(.25+max(0.,dot(n,vec3(-.45,.6,.66))));
+  l+=vec3(.115,.135,.185)*(.62+.38*n.y)*mix(.45,1.,m.a)*(.8+.2*smoothstep(0.,14.,g)); 
+#ifdef MOON
+  l+=vec3(.15,.185,.25)*max(0.,dot(n,vec3(-.45,.6,.66)))*mix(2.5*moonlit(p,n),.62*mix(.5,1.,m.a),.12+.68*uGloom);
+#else
+  l+=vec3(.15,.185,.25)*max(0.,dot(n,vec3(-.45,.6,.66)))*mix(.5,1.,m.a)*(1.-.45*uGloom);
+#endif
+  l+=uBolt*vec3(.50,.58,.80)*(.25+max(0.,dot(n,vec3(-.45,.6,.66))));
   l+=vec3(.16,.062,.022)*max(0.,dot(n.xz,vec2(.8,-.6)))*smoothstep(0.,16.,g);
   vec3 d=p-uLamp; float r=length(d); d/=max(r,.1); float c=dot(d,uDir), cone=smoothstep(.80,.972,c)*.55+smoothstep(.93,.995,c);
-  l+=vec3(1.,.86,.62)*cone*uOn*3.1/(1.+r*r*.0105)*smoothstep(62.,20.,r)*(.42+.58*clamp(-dot(n,d)*1.5,0.,1.));
+#ifdef SHADE
+  if(cone>.004&&r<62.) cone*=headShade(p,n);
+#endif
+  l+=vec3(1.,.86,.62)*cone*uOn*4.6/(1.+r*r*.0105)*smoothstep(62.,20.,r)*(.42+.58*clamp(-dot(n,d)*1.5,0.,1.));
   vec3 f=uFlash.xyz-p; float q=dot(f,f); l+=uFlashC*uFlash.w/(1.+q*.16)*(.35+.65*clamp(dot(n,f)/sqrt(q+.01),0.,1.));
   for(int i=0;i<4;i++){ vec3 h=uFire[i].xyz-p; float z=dot(h,h); l+=vec3(1.7,.66,.18)*uFire[i].w/(1.+z*.055)*smoothstep(330.,60.,z)*(.4+.6*clamp(dot(n,h)/sqrt(z+.01),0.,1.)); }
   vec3 b=uBrake.xyz-p; l+=vec3(1.,.06,.03)*uBrake.w*NOBRAKE/(1.+dot(b,b)*.35); return l; }
@@ -57,15 +106,51 @@ vec3 finish(vec3 c,vec3 p){
   c=mix(c,dusk(to/d)+lamps(p.xz).rgb*.018*(1.-k)*step(k,1.),f);
   return tone(c); }
 `;
+const made: THREE.RawShaderMaterial[] = [];
+let on: Record<string, string | false> = {};
+const dress = (m: THREE.RawShaderMaterial) => {
+  const d = (m.defines ??= {});
+  for (const k in on)
+    if (on[k]) d[k] = on[k];
+    else delete d[k];
+  m.needsUpdate = true;
+};
+/** What the picture can do besides the plain version. shade: size of the shadow picture, 0 for none. */
+export interface Looks { moon: boolean; shade: number; soft: boolean; bump: boolean; mirror: boolean }
+export function looks(o: Looks) {
+  on = { MOON: o.moon && "1", SHADE: o.shade > 0 && `vec2(${(1 / o.shade).toFixed(8)},${(2 / o.shade).toFixed(8)})`, SOFT: o.soft && "1", BUMP: o.bump && "1", MIRROR: o.mirror && "1" };
+  made.forEach(dress);
+}
+/** The same shape without colour, for the shadow picture. */
+export function depthOf(m: THREE.RawShaderMaterial): THREE.RawShaderMaterial {
+  const cut = m.defines && "LEAF" in m.defines;
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: m.uniforms,
+    defines: m.defines && "INST" in m.defines ? { INST: 1 } : {},
+    vertexShader: m.vertexShader,
+    fragmentShader: cut
+      ? "precision mediump float; precision mediump sampler2DArray; uniform sampler2DArray uTex; in highp vec2 vUv; flat in highp vec3 vK; out vec4 o; void main(){ if(texture(uTex,vec3(vUv,vK.x)).a<.45) discard; o=vec4(1.); }"
+      : "precision mediump float; out vec4 o; void main(){ o=vec4(1.); }",
+    side: cut ? THREE.DoubleSide : THREE.FrontSide,
+    colorWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 1.5,
+    polygonOffsetUnits: 4,
+  });
+}
 const make = (vert: string, frag: string, o: THREE.ShaderMaterialParameters & { more?: Record<string, { value: unknown }> } = {}) => {
   const { more, ...p } = o;
-  return new THREE.RawShaderMaterial({
+  const m = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: { ...U, ...more },
     vertexShader: vert,
     fragmentShader: LIGHT + "out vec4 outC;\n" + frag,
     ...p,
   });
+  made.push(m);
+  dress(m);
+  return m;
 };
 
 const WORLD_V = /* glsl */ `precision highp float; uniform mat4 viewMatrix,projectionMatrix,modelMatrix;
@@ -90,6 +175,9 @@ void main(){ vec3 n=normalize(vN); vec4 t=texture(uTex,vec3(vUv,vK.x));
   if(t.a<.45) discard; n=normalize(n+vec3(0.,.5,0.));
 #endif
   vec3 c=t.rgb*vC.rgb;
+#if defined(BUMP)&&!defined(LEAF)
+  if(vK.y<1.5) n=relief(n,vP,vUv,vK.x,dot(t.rgb,vec3(.33)),.055);
+#endif
   vec3 l=shine(vP,n,vG); c*=l*vC.a;
 #ifndef LEAF
   float k=vK.y; if(k>.5){ vec3 g=t.rgb*t.a;
@@ -107,10 +195,17 @@ export const earth = make(
   /* glsl */ `in vec3 vP,vN; in vec2 vUv; flat in vec3 vK; in vec4 vC; in float vG;
 void main(){ vec3 n=normalize(vN); vec2 q=vP.xz; vec3 no=texture(uTex,vec3(q*.021,31.)).rgb; vec4 t=texture(uTex,vec3(vUv,vK.x)); vec3 c=t.rgb*vC.rgb; float road=vC.a; c*=1.+.75*step(.9,road);
   float pud=smoothstep(.50-.12*uWet,.68-.10*uWet,no.r)*road, damp=mix(.10+.8*uWet,1.,pud)*road; c*=1.-.28*uWet*road; if(uRain>.02) no.gb+=(texture(uTex,vec3(q*.8+floor(uTime*13.)*.37,31.)).gb-.5)*.55*uRain; c*=mix(1.,.55,pud*.9);
-  c*=shine(vP,n,0.);
+  vec3 nn=n;
+#ifdef BUMP
+  nn=relief(n,vP,vUv,vK.x,dot(t.rgb,vec3(.33)),.06*(1.-pud));
+#endif
+  c*=shine(vP,nn,0.);
   vec3 v=vP-uEye; float d=length(v); v/=d; vec3 r=vec3(v.x,abs(v.y),v.z); vec2 e=r.xz/max(r.y,.13)*3.1; e*=min(1.,26./max(length(e),.01));
-  vec3 m=texture(uEmit,(q+e+(no.gb-.5)*3.)/SPAN+.5,mix(2.4,.6,pud)).rgb; m*=m; float fr=.04+.96*pow(1.-abs(v.y),4.);
-  c+=(m*5.+uFog*.9)*fr*damp*(.55+.45*t.g);
+  vec3 m=texture(uEmit,(q+e+(no.gb-.5)*3.)/SPAN+.5,mix(2.4,.6,pud)).rgb; m*=m; float fr=.04+.96*pow(1.-abs(v.y),4.); vec3 glint=m*5.+uFog*.9;
+#ifdef MIRROR
+  if(fr*damp>.03&&d<70.){ vec3 w=reflect(v,n); w.xz+=(no.gb-.5)*mix(.16,.05,pud); w.y=max(w.y,.015)+(ign(gl_FragCoord.yx+fract(uTime)*29.)-.5)*.05*(1.-pud); vec4 k=mirror(vP+vec3(0.,.03,0.),normalize(w)); glint=mix(glint,k.rgb*1.15,k.a*.92); }
+#endif
+  c+=glint*fr*damp*(.55+.45*t.g);
   vec3 b=uBrake.xyz-vP; float bd=dot(b,b); c+=vec3(1.,.05,.02)*uBrake.w*damp*pow(max(0.,dot(b,r)/sqrt(bd+.01)),7.)*.3/(1.+bd*.12);
   outC=vec4(finish(c,vP),1.); }`,
 );
@@ -125,8 +220,11 @@ void main(){ float n=texture(uTex,vec3(vP.xz*.11,31.)).g; vec2 e=abs(vUv-.5)*2.;
 export const river = make(
   WORLD_V,
   /* glsl */ `in vec3 vP,vN; in vec2 vUv; flat in vec3 vK; in vec4 vC; in float vG;
-void main(){ vec3 v=normalize(vP-uEye); vec2 q=vP.xz; vec3 a=texture(uTex,vec3(q*.05+vec2(0.,uTime*.02),31.)).rgb,b=texture(uTex,vec3(q*.083-vec2(.01,uTime*.03),31.)).rgb; vec2 w=(a.rg+b.gb-1.); vec3 r=vec3(v.x,max(.12,abs(v.y)),v.z); vec2 e=r.xz/r.y*6.; e*=min(1.,30./length(e)); vec3 m=texture(uEmit,(q+e+w*7.)/SPAN+.5,1.5).rgb; m*=m; float f=.05+.95*pow(1.-abs(v.y),3.);
-  outC=vec4(finish(vec3(.010,.018,.022)+(uFog*1.5+m*5.)*f*(.7+w.x)+.35*lamps(q).rgb*vec3(.05,.08,.08),vP),1.); }`,
+void main(){ vec3 v=normalize(vP-uEye); vec2 q=vP.xz; vec3 a=texture(uTex,vec3(q*.05+vec2(0.,uTime*.02),31.)).rgb,b=texture(uTex,vec3(q*.083-vec2(.01,uTime*.03),31.)).rgb; vec2 w=(a.rg+b.gb-1.); vec3 r=vec3(v.x,max(.12,abs(v.y)),v.z); vec2 e=r.xz/r.y*6.; e*=min(1.,30./length(e)); vec3 m=texture(uEmit,(q+e+w*7.)/SPAN+.5,1.5).rgb; m*=m; float f=.05+.95*pow(1.-abs(v.y),3.); vec3 glint=uFog*1.5+m*5.;
+#ifdef MIRROR
+  { vec3 y=vec3(v.x,abs(v.y),v.z); y.xz+=w*.10; vec4 k=mirror(vP,normalize(y)); glint=mix(glint,k.rgb*1.2,k.a*.9); }
+#endif
+  outC=vec4(finish(vec3(.010,.018,.022)+glint*f*(.7+w.x)+.35*lamps(q).rgb*vec3(.05,.08,.08),vP),1.); }`,
 );
 export const sky = make(
   /* glsl */ `precision highp float; uniform mat4 viewMatrix,projectionMatrix; in vec3 position; out vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.); gl_Position=p.xyww; }`,

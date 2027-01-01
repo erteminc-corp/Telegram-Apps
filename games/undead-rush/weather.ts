@@ -27,7 +27,7 @@ export class Weather {
   private geo = new THREE.InstancedBufferGeometry();
   private m: THREE.RawShaderMaterial;
   constructor(scene: THREE.Scene) {
-    const N = 2600,
+    const N = 4000,
       a = new Float32Array(N * 4);
     for (let i = 0; i < a.length; i++) a[i] = Math.random();
     this.geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0]), 3));

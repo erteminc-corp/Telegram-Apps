@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { ground, top } from "./map";
 import { U, decal, puff } from "./mats";
 
-const N = 420;
+const N = 900;
 interface Bit {
   x: number;
   y: number;

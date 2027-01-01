@@ -9,7 +9,7 @@ import { PLAYER, SPECS, TRACK, carGeometry, wheelGeometry, type CarId, type Ride
 import { buildCity } from "./city";
 import { Car, settle, rope, shove, type Keys, type Loose } from "./drive";
 import { Fx } from "./fx";
-import { Horde, aloft, loadPeople, type Z } from "./horde";
+import { Horde, aloft, figure, loadPeople, type Z } from "./horde";
 import { Radio, STATIONS } from "./radio";
 import deadUrl from "./assets/dead.mp3?url";
 import crowdUrl from "./assets/crowd.mp3?url";
@@ -23,167 +23,20 @@ import { Events } from "./events";
 import { SITES } from "./decor";
 import { Jobs, type Job } from "./jobs";
 import { Post } from "./post";
+import { LEVELS, PRESET, firstLevel, phone, soft, tight, weak, type Level } from "./quality";
+import { Halos } from "./halo";
+import { HeadShade } from "./shade";
+import { WORDS, type Lang, type Word } from "./words";
 import { Weather } from "./weather";
 import { Lights } from "./light";
 import { LooseThings } from "./loose";
 import { buildOutskirts } from "./outskirts";
 import { HALF, around, ground, inPond, overlap, rampRects, push, ray, road, top, water } from "./map";
-import { U, carMat, leaf, loadTiles, sky } from "./mats";
+import { U, carMat, leaf, loadTiles, looks, sky } from "./mats";
 import { MAP, S as PS, drawPaper } from "./paper";
 
 const $ = <T extends HTMLElement>(q: string) => document.querySelector(q) as T,
   TEST = location.hash.includes("test");
-const WORDS = {
-  en: {
-    kmh: "km/h",
-    brake: "Brake",
-    gas: "Gas",
-    drive: "DRIVE",
-    speed: "Speed",
-    grip: "Grip",
-    armour: "Armour",
-    help: "Rescue people and take them to the hospital. WASD or arrows to drive, Space for the handbrake, R to get back on your wheels, M for the map, H for the horn, C for the camera, Q to change weapon, E to hook a car and drag it, T to change the radio station. Yellow rings are timed jobs. Hold the right mouse button to look around. Weapons fire by themselves.",
-    kills: "zombies",
-    reload: "Reloading",
-    start: "Follow the arrow to the red flare and stop beside the survivors.",
-    over: "Wrecked",
-    again: "DRIVE AGAIN",
-    fixed: "Repaired",
-    water: "Pulled out of the water",
-    find: "Survivors",
-    bring: "Hospital",
-    seats: "Aboard",
-    saved: "Rescued",
-    got: "aboard. Take them to the hospital!",
-    full: "No free seats. Drive to the hospital!",
-    safe: "Safe!",
-    cash: "Parts",
-    engine: "Engine",
-    plate: "Plating",
-    gun: "Roof gun",
-    tyre: "Tyres",
-    best: "Best score",
-    max: "max",
-    last: "Last run",
-    gfx: "Graphics",
-    low: "Low",
-    mid: "Medium",
-    high: "High",
-    grain: "Film grain",
-    vhs: "VHS effect",
-    on: "On",
-    off: "Off",
-    nitro: "Nitro!",
-    rapid: "Rapid fire!",
-    shield: "Armour shield!",
-    drop: "Supply drop! Look for the green smoke.",
-    wave: "The horde is coming!",
-    shake: "It is on the roof! Swerve to shake it off!",
-    arms: "Weapons",
-    buy: "Buy",
-    won: "Job done",
-    lost: "Too late!",
-    left: "Left",
-    fuel: "Filled up: repaired, loaded, nitro!",
-    j_clear: "Clear the street",
-    j_hold: "Hold the circle",
-    j_race: "Checkpoint race",
-    j_courier: "Deliver the medicine",
-    j_smash: "Smash the street",
-    j_hunt: "Kill the giant",
-    j_chase: "Stop the looter",
-    j_bomb: "Bomb on board: stay fast",
-    j_stunt: "Fly off the ramps",
-    j_drift: "Drift",
-    j_loot: "Collect the supplies",
-    j_tow: "Tow the wreck to the circle",
-    hook: "Hook",
-    unhook: "Let go",
-    snap: "The rope snapped",
-    faster: "Faster!",
-    tip: "Press E to hook the car and swing it at them",
-    flail: "Wrecking ball!",
-    jobgo: "Job",
-    jobs: "jobs",
-    music: "Music",
-    credits: "Music and sound",
-  },
-  uk: {
-    kmh: "км/год",
-    brake: "Гальмо",
-    gas: "Газ",
-    drive: "ЇХАТИ",
-    speed: "Швидкість",
-    grip: "Зчеплення",
-    armour: "Міцність",
-    help: "Рятуй людей і вези їх до лікарні. WASD або стрілки: їзда. Пробіл: ручне гальмо. R: стати на колеса. M: мапа. H: сигнал. C: камера. Q: інша зброя. E: зачепити машину тросом. T: інша радіостанція. Жовті кола: завдання на час. Тримай праву кнопку миші, щоб озирнутися. Зброя стріляє сама.",
-    kills: "зомбі",
-    reload: "Перезаряджання",
-    start: "Їдь за стрілкою до червоного вогню й зупинися біля вцілілих.",
-    over: "Машину розбито",
-    again: "ЇХАТИ ЗНОВУ",
-    fixed: "Полагоджено",
-    water: "Витягли з води",
-    find: "Уцілілі",
-    bring: "Лікарня",
-    seats: "В машині",
-    saved: "Врятовано",
-    got: "в машині. Вези до лікарні!",
-    full: "Вільних місць немає. Їдь до лікарні!",
-    safe: "У безпеці!",
-    cash: "Запчастини",
-    engine: "Двигун",
-    plate: "Броня",
-    gun: "Кулемет",
-    tyre: "Шини",
-    best: "Рекорд",
-    max: "макс.",
-    last: "Минулий заїзд",
-    gfx: "Графіка",
-    low: "Низько",
-    mid: "Середньо",
-    high: "Високо",
-    grain: "Зернистість",
-    vhs: "Ефект VHS",
-    on: "Увімкнено",
-    off: "Вимкнено",
-    nitro: "Нітро!",
-    rapid: "Шалений кулемет!",
-    shield: "Броньований щит!",
-    drop: "Скинули припаси! Шукай зелений дим.",
-    wave: "Суне орда!",
-    shake: "Він на даху! Виляй, щоб скинути!",
-    arms: "Зброя",
-    buy: "Купити",
-    won: "Завдання виконано",
-    lost: "Не встиг!",
-    left: "Лишилося",
-    fuel: "Бак повний: ремонт, набої, нітро!",
-    j_clear: "Зачисти вулицю",
-    j_hold: "Втримай коло",
-    j_race: "Гонка за мітками",
-    j_courier: "Довези ліки",
-    j_smash: "Рознеси вулицю",
-    j_hunt: "Убий велетня",
-    j_chase: "Зупини мародера",
-    j_bomb: "Бомба в машині: не гальмуй",
-    j_stunt: "Злети з трамплінів",
-    j_drift: "Дрифт",
-    j_loot: "Збери припаси",
-    j_tow: "Дотягни машину в коло",
-    hook: "Зачепити",
-    unhook: "Відпустити",
-    snap: "Трос порвався",
-    faster: "Швидше!",
-    tip: "Натисни E, щоб зачепити машину й бити нею зомбі",
-    flail: "Таран на тросі!",
-    jobgo: "Завдання",
-    jobs: "завдань",
-    music: "Музика",
-    credits: "Музика і звук",
-  },
-};
-type Lang = keyof typeof WORDS;
 const load = (k: string) => {
     try {
       return localStorage.getItem(k);
@@ -199,32 +52,11 @@ const load = (k: string) => {
     }
   };
 let lang: Lang = (load("ur_lang") as Lang) || (/^uk/.test(navigator.language) ? "uk" : "en");
-const T = (k: keyof (typeof WORDS)["en"]) => WORDS[lang][k];
+const T = (k: Word) => WORDS[lang][k];
 
 // ---- what this machine can do
 const canvas = $<HTMLCanvasElement>("#view");
-const probe = (() => {
-  const g = document.createElement("canvas").getContext("webgl2");
-  if (!g) return "";
-  const e = g.getExtension("WEBGL_debug_renderer_info");
-  const s = String(e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER));
-  g.getExtension("WEBGL_lose_context")?.loseContext();
-  return s;
-})();
-const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8,
-  cores = navigator.hardwareConcurrency || 4,
-  soft = /swiftshader|llvmpipe|basic render/i.test(probe),
-  phone = matchMedia("(pointer: coarse)").matches,
-  strong = /nvidia|geforce|rtx|radeon rx|apple m\d/i.test(probe) && !phone,
-  weak = soft || mem <= 4 || cores <= 4 || /mali-[gt]?[4567]\d\b|adreno \(tm\) [3456]\d\d/i.test(probe);
-const PRESET = {
-    low: { max: 50, far: 125, lod: 0, parts: 200, dpr: 0.9, full: 12, aa: 0, drops: 600 },
-    mid: { max: 85, far: 165, lod: 20, parts: 420, dpr: phone ? 1.5 : 1.25, full: 26, aa: 2, drops: 1400 },
-    high: { max: 120, far: 215, lod: 36, parts: 420, dpr: 2, full: 42, aa: 4, drops: 2600 },
-  },
-  LEVELS = ["low", "mid", "high"] as const;
-type Level = (typeof LEVELS)[number];
-let level: Level = LEVELS.includes(load("ur_q") as Level) ? (load("ur_q") as Level) : strong ? "high" : weak ? "low" : "mid";
+let level: Level = LEVELS.includes(load("ur_q") as Level) ? (load("ur_q") as Level) : firstLevel;
 const Q = { ...PRESET[level] },
   still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const gl = new THREE.WebGLRenderer({ canvas, antialias: !soft, powerPreference: "high-performance", stencil: false });
@@ -234,7 +66,10 @@ gl.info.autoReset = false;
 const sharp = () => Math.min(devicePixelRatio || 1, Q.dpr);
 let scale = sharp();
 const post = new Post(gl);
-post.samples = Q.aa;
+post.x = Q.post;
+looks(Q.looks);
+const headShade = new HeadShade(gl);
+headShade.size = Q.looks.shade;
 post.grain = (load("ur_grain") ?? (level === "low" ? "0" : "1")) === "1";
 post.vhs = (load("ur_vhs") ?? (level === "low" || still ? "0" : "1")) === "1";
 const scene = new THREE.Scene();
@@ -256,13 +91,13 @@ const bar = (p: number) => {
 
 async function boot() {
   const sound = new Sound();
-  const [tiles, people] = await Promise.all([loadTiles(worldUrl, glowUrl, weak && mem <= 4), loadPeople()]);
-  tiles.anisotropy = weak ? 2 : Math.min(8, gl.capabilities.getMaxAnisotropy());
+  const [tiles, people] = await Promise.all([loadTiles(worldUrl, glowUrl, tight), loadPeople()]);
+  tiles.anisotropy = Math.min(Q.aniso, gl.capabilities.getMaxAnisotropy());
   U.uTex.value = tiles;
   await bar(45);
-  const city = buildCity(scene);
+  const city = buildCity(scene, figure(people, 0, "hero"));
   await bar(70);
-  const lights = new Lights(city.emits);
+  const lights = new Lights(city);
   await bar(85);
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 14), sky);
   dome.frustumCulled = false;
@@ -278,6 +113,23 @@ async function boot() {
   weather.calm = still;
   fx.limit = Q.parts;
   fx.fires = city.fires;
+  const setLevel = (l: Level) => {
+    level = l;
+    Object.assign(Q, PRESET[l]);
+    post.x = Q.post;
+    looks(Q.looks);
+    headShade.size = Q.looks.shade;
+    tiles.anisotropy = Math.min(Q.aniso, gl.capabilities.getMaxAnisotropy());
+    tiles.needsUpdate = true;
+    fx.limit = Q.parts;
+    horde.max = Q.max;
+    weather.most(Q.drops);
+    U.uFar.value = Q.far;
+    scale = sharp();
+    size();
+  };
+  const bulbs = things.lamps(),
+    halos = new Halos(scene, bulbs.map((b) => ({ ...b, c: city.emits[b.light]!.c })));
   const job = new Rescue(scene, horde),
     jobs = new Jobs(scene, horde);
   horde.max = Q.max;
@@ -334,7 +186,7 @@ async function boot() {
     });
   }
   const parkMat = carMat();
-  parkMat.defines = { INST: 1 };
+  parkMat.defines!.INST = 1;
   parkMat.uniforms.uLit!.value = 0.05;
   const parked = (Object.keys(SPECS) as Ride[]).flatMap((id) => {
     const list = loose.filter((c) => c.id === id),
@@ -351,6 +203,7 @@ async function boot() {
         })
       : [];
   });
+  headShade.add(scene); // everything that stands so far; the player's own car comes later and throws none
 
   // ---- the player's car
   const car = new Car(),
@@ -875,16 +728,8 @@ async function boot() {
         const l = b.dataset.l as Level | undefined,
           k = b.dataset.s as "grain" | "vhs" | undefined;
         if (l) {
-          level = l;
           keep("ur_q", l);
-          Object.assign(Q, PRESET[l]);
-          post.samples = Q.aa;
-          fx.limit = Q.parts;
-          horde.max = Q.max;
-          weather.most(Q.drops);
-          U.uFar.value = Q.far;
-          scale = sharp();
-          size();
+          setLevel(l);
         }
         if (k) {
           post[k] = !post[k];
@@ -941,6 +786,7 @@ async function boot() {
     if (t.kind === "lamp") {
       if (t.light !== undefined) {
         lights.off(t.light);
+        halos.off(bulbs.findIndex((b) => b.light === t.light));
         fx.sparks(t.x, t.y + 4.6, t.z, 20, 6);
         fx.light(t.x, t.y + 4, t.z, 5, 0.7, 0.8, 1);
       }
@@ -2072,6 +1918,7 @@ async function boot() {
     lights.flush();
     if (mode !== "menu") hud(dt);
     gl.info.reset();
+    headShade.render(scene);
     post.render(scene, cam, U.uTime.value);
   };
   // ---- pace: when frames come late the picture gets coarser, when there is room it gets sharper
