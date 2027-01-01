@@ -33,4 +33,23 @@ def voices():
         for c, g in ((0, 1 - p), (1, p)): np.add.at(b[:, c], at, x * g * rng.uniform(.3, 1))
     d = np.stack([np.roll(b[:, 1], int(.09 * R)), np.roll(b[:, 0], int(.13 * R))], 1); b = b + .4 * d + .25 * np.roll(d, int(.17 * R), 0); b = np.tanh(b / np.sqrt((b ** 2).mean()) * .15); p = int(.25 * R); mp3(np.concatenate([b[-p:], b, b[:p]]), f'{OUT}/crowd.mp3', 64)
     json.dump({'sprite': idx, 'crowd': [.25, 14.25]}, open(f'{OUT}/dead.json', 'w'))
-songs(); voices()
+def details():
+    """Gun, drops on the roof, feet; and the loop of rain drumming on the car."""
+    shot, _ = librosa.load(f'{SRC}/d/lmg.mp3', sr=R, mono=True); shot, _ = librosa.effects.trim(shot, top_db=45); win, _ = librosa.load(f'{SRC}/d/gutter.mp3', sr=R, mono=True); tin, _ = librosa.load('../first-night/assets/audio/sprite.mp3', sr=R, mono=True); J = json.load(open('../first-night/assets/audio/audio.json'))['sprite']
+    gun = []
+    for i, k in enumerate((1, .96, 1.04, .93, 1.02, .98)):
+        x = low(shot, k)[:int(.42 * R)].copy(); x = filt(filt(x, 'high', 90), 'low', 5200 + 500 * (i % 3)); x *= np.exp(-np.arange(len(x)) / R / .11); x[-600:] *= np.linspace(1, 0, 600); gun.append(x / np.abs(x).max() * .8)
+    peaks = librosa.onset.onset_detect(y=filt(win, 'high', 1200), sr=R, units='samples', backtrack=True); peaks = sorted([p for p in peaks if R < p < len(win) - R], key=lambda p: -np.abs(win[p:p + 2000]).max())[:60]; drops = []
+    for i in range(12):  # a real drop plus a breath of sheet metal
+        x = filt(win[peaks[i * 3]:][:int(.16 * R)].copy(), 'high', 500); n = len(x); o, l = J['bin'][i % 4]; m = tin[int(o * R):][:n] if i % 2 else tin[int(J['metal'][i % 6][0] * R):][:n]; m = filt(filt(m, 'high', 900), 'low', 4200); e = np.exp(-np.arange(n) / R / .03); x = x / np.abs(x).max() + .45 * m / max(1e-6, np.abs(m).max()); x = x * e; x[:40] *= np.linspace(0, 1, 40); drops.append(x / np.abs(x).max() * .6)
+    step = lambda d: [load(f) for f in sorted(glob.glob(f'{SRC}/d/st/footsteps/{d}/*.ogg'))[:6]]; nz = lambda L, v: [x[:int(.5 * R)] / np.abs(x).max() * v for x in L]
+    sheet = {'gun': gun, 'drop': drops, 'dStep': nz(step(DRY), .6), 'wStep': nz(step('water'), .6)}; out, idx, t = [], {}, 0.
+    for k, v in sheet.items():
+        idx[k] = []
+        for x in v: idx[k].append([round(t, 4), round(len(x) / R, 4)]); gap = np.zeros(int(.1 * R)); out += [x, gap]; t += (len(x) + len(gap)) / R
+    mp3(np.concatenate(out), f'{OUT}/detail.mp3', 80)
+    w, _ = librosa.load(f'{SRC}/d/window.wav', sr=R, mono=False); w = np.atleast_2d(w); w = np.stack([filt(filt(c, 'high', 260), 'low', 5200) for c in (w[0], w[-1] if len(w) > 1 else np.roll(w[0], R * 3))], 1); L = len(w); f = int(.6 * R); body = w[:L - f].copy(); k = np.linspace(0, 1, f)[:, None]; body[:f] = body[:f] * np.sqrt(k) + w[L - f:] * np.sqrt(1 - k); body = body / np.sqrt((body ** 2).mean()) * .11; p = int(.25 * R); mp3(np.concatenate([body[-p:], np.tanh(body), body[:p]]), f'{OUT}/roof.mp3', 96)
+    json.dump({'sprite': idx, 'roof': [.25, round(.25 + len(body) / R, 4)]}, open(f'{OUT}/detail.json', 'w'))
+DRY = 'boots'
+if __name__ == '__main__':
+    for job in sys.argv[3:] or ['songs', 'voices', 'details']: globals()[job]()

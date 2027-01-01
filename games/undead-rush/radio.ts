@@ -20,7 +20,7 @@ export const STATIONS: { fm: string; name: string; songs: Song[] }[] = [
   { fm: "107.3", name: "Noir", songs: [song(roulette, "Deadly Roulette", "Kevin MacLeod", BY4, KM), song(dames, "Dances and Dames", "Kevin MacLeod", BY4, KM)] },
   { fm: "66.6", name: "Dead Air", songs: [song(dawn, "Lightless Dawn", "Kevin MacLeod", BY4, KM), song(kamo, "Kamogawa Nightbreak", "ruskerdax", "CC0", `${OGA}kamogawa-nightbreak`)] },
 ];
-const LOUD = 0.55;
+const LOUD = 0.9;
 
 /** A car radio. Songs are streamed through <audio>, so a station costs no memory and nothing is fetched until it is tuned in. */
 export class Radio {
