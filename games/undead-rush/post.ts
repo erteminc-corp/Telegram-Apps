@@ -2,9 +2,22 @@
 import * as THREE from "three";
 
 export class Post {
-  grain = true; vhs = true; samples = 4; private rt: THREE.WebGLRenderTarget | null = null; private cam = new THREE.Camera(); private scene = new THREE.Scene(); private m: THREE.RawShaderMaterial; private size = new THREE.Vector2();
+  grain = true;
+  vhs = true;
+  samples = 4;
+  private rt: THREE.WebGLRenderTarget | null = null;
+  private cam = new THREE.Camera();
+  private scene = new THREE.Scene();
+  private m: THREE.RawShaderMaterial;
+  private size = new THREE.Vector2();
   constructor(private gl: THREE.WebGLRenderer) {
-    this.m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, uniforms: { t: { value: null }, time: { value: 0 }, grain: { value: 1 }, vhs: { value: 1 }, res: { value: this.size } }, vertexShader: "in vec3 position; out vec2 u; void main(){ u=position.xy*.5+.5; gl_Position=vec4(position.xy,0.,1.); }", fragmentShader: /* glsl */ `precision highp float; in vec2 u; out vec4 o; uniform sampler2D t; uniform float time,grain,vhs; uniform vec2 res;
+    this.m = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { t: { value: null }, time: { value: 0 }, grain: { value: 1 }, vhs: { value: 1 }, res: { value: this.size } },
+      vertexShader: "in vec3 position; out vec2 u; void main(){ u=position.xy*.5+.5; gl_Position=vec4(position.xy,0.,1.); }",
+      fragmentShader: /* glsl */ `precision highp float; in vec2 u; out vec4 o; uniform sampler2D t; uniform float time,grain,vhs; uniform vec2 res;
       float h(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
       const mat3 Y=mat3(.299,.596,.211,.587,-.274,-.523,.114,-.322,.312), R=mat3(1.,1.,1.,.956,-.272,-1.106,.621,-.647,1.703);
       void main(){ vec3 c; float f=floor(time*24.); vec2 px=floor(gl_FragCoord.xy*min(1.,1080./res.y));
@@ -20,12 +33,41 @@ export class Post {
           vec2 v=u-.5; c*=1.-dot(v,v)*.42;
         } else c=texture(t,u).rgb;
         if(grain>.5){ float g=h(px+f*vec2(17.,31.))+h(px*1.0+f*vec2(7.,13.)+91.)-1.; float y=dot(c,vec3(.3,.6,.1)); c+=g*.05*(1.-.55*y); }
-        o=vec4(c,1.); }` });
-    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)); const q = new THREE.Mesh(g, this.m); q.frustumCulled = false; this.scene.add(q);
+        o=vec4(c,1.); }`,
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    const q = new THREE.Mesh(g, this.m);
+    q.frustumCulled = false;
+    this.scene.add(q);
   }
   render(scene: THREE.Scene, cam: THREE.Camera, time: number) {
-    const gl = this.gl; if (!this.grain && !this.vhs) { if (this.rt) { this.rt.dispose(); this.rt = null; } gl.clear(); gl.render(scene, cam); return; }
-    gl.getDrawingBufferSize(this.size); if (this.rt && this.rt.samples !== this.samples) { this.rt.dispose(); this.rt = null; } this.rt ??= new THREE.WebGLRenderTarget(this.size.x, this.size.y, { samples: this.samples, generateMipmaps: false, stencilBuffer: false }); if (this.rt.width !== this.size.x || this.rt.height !== this.size.y) this.rt.setSize(this.size.x, this.size.y);
-    gl.setRenderTarget(this.rt); gl.clear(); gl.render(scene, cam); gl.setRenderTarget(null); const u = this.m.uniforms; u.t!.value = this.rt.texture; u.time!.value = time % 600; u.grain!.value = this.grain ? 1 : 0; u.vhs!.value = this.vhs ? 1 : 0; gl.render(this.scene, this.cam);
+    const gl = this.gl;
+    if (!this.grain && !this.vhs) {
+      if (this.rt) {
+        this.rt.dispose();
+        this.rt = null;
+      }
+      gl.clear();
+      gl.render(scene, cam);
+      return;
+    }
+    gl.getDrawingBufferSize(this.size);
+    if (this.rt && this.rt.samples !== this.samples) {
+      this.rt.dispose();
+      this.rt = null;
+    }
+    this.rt ??= new THREE.WebGLRenderTarget(this.size.x, this.size.y, { samples: this.samples, generateMipmaps: false, stencilBuffer: false });
+    if (this.rt.width !== this.size.x || this.rt.height !== this.size.y) this.rt.setSize(this.size.x, this.size.y);
+    gl.setRenderTarget(this.rt);
+    gl.clear();
+    gl.render(scene, cam);
+    gl.setRenderTarget(null);
+    const u = this.m.uniforms;
+    u.t!.value = this.rt.texture;
+    u.time!.value = time % 600;
+    u.grain!.value = this.grain ? 1 : 0;
+    u.vhs!.value = this.vhs ? 1 : 0;
+    gl.render(this.scene, this.cam);
   }
 }
