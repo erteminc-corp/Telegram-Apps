@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0c0f" />
+    <title>Undead Rush</title>
+    <meta name="claude:search" content="Undead Rush is a 3D driving game for the browser. The player picks one of four battered cars and drives round a ruined city at dusk, jumping ramps, breaking shop fronts and ramming zombies while a roof gun fires by itself. Dark brick streets, neon signs, burning wrecks and a printed paper city map. Zombie car game, open city driving." />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="hurt"></div>
+    <div id="hud" hidden>
+      <div id="score"><b>0</b><span></span><p id="cash"><span data-t="cash"></span>: <b>0</b></p><button id="radio"></button></div>
+      <div id="goal"><svg viewBox="0 0 24 24"><path d="M12 2 20 21l-8-4.5L4 21z" /></svg><p><b></b><span></span></p></div>
+      <div id="task" hidden><b></b><span></span><div class="bar"><i></i></div></div>
+      <div id="combo"></div>
+      <div id="hold"><i></i></div>
+      <div id="map"><div id="paper"></div><canvas id="dots" width="200" height="200"></canvas><svg id="me" viewBox="0 0 24 24"><path d="M12 2 20 21l-8-4.5L4 21z" /></svg></div>
+      <div id="dash"><p><b id="kmh">0</b><span data-t="kmh"></span></p><div id="power" hidden><span></span><div class="bar"><i></i></div></div><div class="bar" id="hp"><i></i></div><div class="bar" id="ammo"><i></i></div><button id="arm" aria-label="Weapon"></button><button id="hook" hidden></button></div>
+      <p id="say" aria-live="polite"></p>
+      <div id="touch" hidden><div><button data-k="left" aria-label="Left">‹</button><button data-k="right" aria-label="Right">›</button></div><div><button data-k="down" data-t="brake"></button><button data-k="up" data-t="gas"></button></div></div>
+    </div>
+    <div id="stat"></div>
+    <div id="big" hidden><div></div></div>
+    <main id="menu" hidden>
+      <h1>UNDEAD <br />RUSH</h1>
+      <div id="pick"><button id="prev" aria-label="Previous car">‹</button><div><strong id="car"></strong><dl id="specs"></dl></div><button id="next" aria-label="Next car">›</button></div>
+      <div id="shop"></div>
+      <button id="go" data-t="drive"></button>
+      <p id="last"></p>
+      <p id="help"></p>
+      <button id="lang"></button>
+      <div id="opts"></div>
+      <div id="arms"></div>
+      <details id="credits"><summary data-t="credits"></summary><p><span id="songs"></span><br />Voices: <a href="https://www.wildfiregames.com/" target="_blank" rel="noopener">Wildfire Games, 0 A.D.</a>, edited, <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>; artisticdude, Darsycho, CC0<br />Gun: <a href="https://opengameart.org/content/light-machine-gun" target="_blank" rel="noopener">KuraiWolf</a>, CC BY 4.0. Steps: <a href="https://opengameart.org/content/footsteps-on-different-surfaces" target="_blank" rel="noopener">congusbongus</a>, swuing, EminYILDIRIM, CC BY 3.0. Rain: alxl, Ogrebane, CC0<br />Licences: <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></p></details>
+    </main>
+    <div id="load"><h1>UNDEAD<br />RUSH</h1><i><b></b></i></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
