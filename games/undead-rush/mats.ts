@@ -83,7 +83,7 @@ void main(){ vec3 n=normalize(vN); vec2 q=vP.xz; vec3 no=texture(uTex,vec3(q*.02
   c+=(m*5.+uFog*.9)*fr*damp*(.55+.45*t.g);
   vec3 b=uBrake.xyz-vP; float bd=dot(b,b); c+=vec3(1.,.05,.02)*uBrake.w*damp*pow(max(0.,dot(b,r)/sqrt(bd+.01)),7.)*.3/(1.+bd*.12);
   outC=vec4(finish(c,vP),1.); }`);
-/** Lines, litter, tyre marks, blood: thin pictures laid on the ground. */
+/** Lines, litter, tyre marks: thin pictures laid on the ground. */
 export const decal = make(WORLD_V, /* glsl */ `in vec3 vP,vN; in vec2 vUv; flat in vec3 vK; in vec4 vC; in float vG;
 void main(){ float n=texture(uTex,vec3(vP.xz*.11,31.)).g; vec2 e=abs(vUv-.5)*2.; float a=vC.a; if(vK.y<.5) a*=smoothstep(.30,.46,n)*.9; else if(vK.y<1.5) a*=smoothstep(1.,.55,length(e)+(n-.5)*1.1); else a*=smoothstep(1.,.5,e.x);
   outC=vec4(finish(vC.rgb*shine(vP,vec3(0.,1.,0.),0.),vP),a); }`, { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
